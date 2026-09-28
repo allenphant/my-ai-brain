@@ -193,36 +193,62 @@ export function buildTimelineBuckets({
     // 依時間倒序排列（最新在最前）
     allCards.sort((a, b) => b.timestamp - a.timestamp);
 
-    // 計算分組時間邊界
+    // 計算分組時間邊界（依本地日期）
     const refDate = new Date(now);
     const startOfToday = new Date(refDate.getFullYear(), refDate.getMonth(), refDate.getDate()).getTime();
-    const startOfYesterday = startOfToday - 86400000;
+    const WEEKDAYS = ['週日', '週一', '週二', '週三', '週四', '週五', '週六'];
 
-    // ISO 8601 本週起點（週一為一週開始）
-    const dayOfWeek = refDate.getDay(); // 0 是週日, 1 是週一...
-    const daysSinceMonday = (dayOfWeek + 6) % 7;
-    const startOfWeek = startOfToday - (daysSinceMonday * 86400000);
-
-    const buckets = [
-        { id: 'today', title: '今天', items: [] },
-        { id: 'yesterday', title: '昨天', items: [] },
-        { id: 'this_week', title: '本週', items: [] },
-        { id: 'earlier', title: '更早', items: [] }
-    ];
+    const bucketMap = new Map();
 
     allCards.forEach(card => {
         const ts = card.timestamp;
-        if (ts >= startOfToday) {
-            buckets[0].items.push(card);
-        } else if (ts >= startOfYesterday) {
-            buckets[1].items.push(card);
-        } else if (ts >= startOfWeek) {
-            buckets[2].items.push(card);
-        } else {
-            buckets[3].items.push(card);
+        let dateKey = 'unknown';
+        let bucketId = 'unknown';
+        let bucketTitle = '未記錄時間';
+
+        if (ts && !isNaN(ts)) {
+            const cardDate = new Date(ts);
+            if (!isNaN(cardDate.getTime()) && cardDate.getFullYear() > 2000) {
+                const y = cardDate.getFullYear();
+                const m = cardDate.getMonth() + 1;
+                const d = cardDate.getDate();
+                const padM = String(m).padStart(2, '0');
+                const padD = String(d).padStart(2, '0');
+                dateKey = `${y}-${padM}-${padD}`;
+
+                const startOfCardDay = new Date(y, cardDate.getMonth(), d).getTime();
+                const diffDays = Math.round((startOfToday - startOfCardDay) / 86400000);
+                const weekday = WEEKDAYS[cardDate.getDay()];
+
+                if (diffDays === 0) {
+                    bucketId = 'today';
+                    bucketTitle = `今天 · ${m}月${d}日 ${weekday}`;
+                } else if (diffDays === 1) {
+                    bucketId = 'yesterday';
+                    bucketTitle = `昨天 · ${m}月${d}日 ${weekday}`;
+                } else if (diffDays === 2) {
+                    bucketId = `date-${dateKey}`;
+                    bucketTitle = `前天 · ${m}月${d}日 ${weekday}`;
+                } else if (y === refDate.getFullYear()) {
+                    bucketId = `date-${dateKey}`;
+                    bucketTitle = `${m}月${d}日 ${weekday}`;
+                } else {
+                    bucketId = `date-${dateKey}`;
+                    bucketTitle = `${y}年${m}月${d}日 ${weekday}`;
+                }
+            }
         }
+
+        if (!bucketMap.has(dateKey)) {
+            bucketMap.set(dateKey, {
+                id: bucketId,
+                dateKey,
+                title: bucketTitle,
+                items: []
+            });
+        }
+        bucketMap.get(dateKey).items.push(card);
     });
 
-    // 僅保留有卡片的分組
-    return buckets.filter(b => b.items.length > 0);
+    return Array.from(bucketMap.values());
 }

@@ -43,10 +43,9 @@ test('getCardPreviewText extracts and truncates text or research summary', () =>
     assert.equal(getCardPreviewText({}), '無文字內容');
 });
 
-test('buildTimelineBuckets groups cards into today, yesterday, this_week, and earlier', () => {
+test('buildTimelineBuckets groups cards into granular date buckets (today, yesterday, and specific dates)', () => {
     // 假設目前時間是 2026-09-17 (星期四) 15:00:00
     const now = new Date('2026-09-17T15:00:00.000');
-    // 本週一為 2026-09-14 00:00:00
     const todayCard = { id: 'c1', text: '今日卡片', createdAt: new Date('2026-09-17T10:00:00.000').getTime() };
     const yesterdayCard = { id: 'c2', text: '昨日卡片', createdAt: new Date('2026-09-16T18:00:00.000').getTime() };
     const thisWeekCard = { id: 'c3', text: '週二卡片', createdAt: new Date('2026-09-15T09:00:00.000').getTime() };
@@ -71,18 +70,24 @@ test('buildTimelineBuckets groups cards into today, yesterday, this_week, and ea
 
     assert.equal(buckets.length, 4);
     assert.equal(buckets[0].id, 'today');
+    assert.match(buckets[0].title, /今天/);
+    assert.match(buckets[0].title, /9月17日/);
     assert.equal(buckets[0].items[0].id, 'c1');
     assert.equal(buckets[0].items[0].collectionName, '待辦事項');
 
     assert.equal(buckets[1].id, 'yesterday');
+    assert.match(buckets[1].title, /昨天/);
+    assert.match(buckets[1].title, /9月16日/);
     assert.equal(buckets[1].items[0].id, 'c2');
     assert.equal(buckets[1].items[0].collectionName, '收件匣');
 
-    assert.equal(buckets[2].id, 'this_week');
+    assert.equal(buckets[2].id, 'date-2026-09-15');
+    assert.match(buckets[2].title, /9月15日/);
     assert.equal(buckets[2].items[0].id, 'c3');
     assert.equal(buckets[2].items[0].collectionName, '筆記區');
 
-    assert.equal(buckets[3].id, 'earlier');
+    assert.equal(buckets[3].id, 'date-2026-08-10');
+    assert.match(buckets[3].title, /8月10日/);
     assert.equal(buckets[3].items[0].id, 'c4');
 
     // 項目應依時間倒序

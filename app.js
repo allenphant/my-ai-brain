@@ -573,9 +573,12 @@
             }
         }
 
-        function renderTimelineBrowser() {
+        let timelineVisibleBucketCount = 20;
+
+        function renderTimelineBrowser({ loadMore = false } = {}) {
             const container = document.getElementById('timeline-browser-content');
             const emptyEl = document.getElementById('timeline-browser-empty');
+            const modal = document.getElementById('timeline-browser-modal');
             if (!container) return;
 
             const buckets = buildTimelineBuckets({
@@ -593,13 +596,35 @@
 
             if (emptyEl) emptyEl.classList.add('hidden');
 
+            const totalCards = buckets.reduce((acc, b) => acc + b.items.length, 0);
+            const totalDates = buckets.length;
+
+            if (modal) {
+                const subtitleEl = modal.querySelector('#timeline-browser-title + p');
+                if (subtitleEl) {
+                    subtitleEl.innerHTML = `依卡片加入時間倒序分組排列，點擊卡片可快速定位跳轉。<span class="ml-2 font-medium text-indigo-600">共 ${totalCards} 張卡片 · 跨越 ${totalDates} 個記錄日</span>`;
+                }
+            }
+
+            if (!loadMore) {
+                timelineVisibleBucketCount = 20;
+            }
+
+            const visibleBuckets = buckets.slice(0, timelineVisibleBucketCount);
+            const hasMore = buckets.length > timelineVisibleBucketCount;
+            const remainingBucketsCount = buckets.length - timelineVisibleBucketCount;
+            const remainingCardsCount = buckets.slice(timelineVisibleBucketCount).reduce((acc, b) => acc + b.items.length, 0);
+
             let html = '';
-            buckets.forEach(bucket => {
+            visibleBuckets.forEach(bucket => {
                 html += `
                     <div class="timeline-bucket">
-                        <div class="flex items-center gap-2 mb-3 pb-1 border-b border-slate-200">
-                            <span class="text-xs font-bold uppercase tracking-wider text-indigo-700 bg-indigo-50 border border-indigo-200 px-2.5 py-0.5 rounded-md">${escapeHtml(bucket.title)}</span>
-                            <span class="text-xs text-slate-400 font-medium">${bucket.items.length} 張卡片</span>
+                        <div class="sticky top-0 z-10 flex items-center justify-between gap-2 mb-3 pb-1.5 pt-1 border-b border-slate-200/90 bg-slate-50/95 backdrop-blur-xs">
+                            <div class="flex items-center gap-2 min-w-0">
+                                <span class="text-xs font-bold text-indigo-700 bg-indigo-50 border border-indigo-200 px-2.5 py-0.5 rounded-md shrink-0">${escapeHtml(bucket.title)}</span>
+                                <span class="text-xs text-slate-400 font-medium shrink-0">${bucket.items.length} 張卡片</span>
+                            </div>
+                            ${bucket.dateKey && bucket.dateKey !== 'unknown' ? `<span class="text-[11px] font-mono text-slate-400 shrink-0 hidden sm:inline">${escapeHtml(bucket.dateKey)}</span>` : ''}
                         </div>
                         <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
                 `;
@@ -607,14 +632,26 @@
                     const displayName = escapeHtml(card.displayName || getCardDisplayName(card));
                     const preview = escapeHtml(card.previewText || '');
                     const colName = escapeHtml(card.collectionName || '未分類');
-                    const timeStr = escapeHtml(card.formattedTime || '');
+                    
+                    let timeStr = '';
+                    if (card.timestamp) {
+                        const cd = new Date(card.timestamp);
+                        if (!isNaN(cd.getTime())) {
+                            const h = String(cd.getHours()).padStart(2, '0');
+                            const m = String(cd.getMinutes()).padStart(2, '0');
+                            timeStr = `${h}:${m}`;
+                        }
+                    }
+                    if (!timeStr) timeStr = card.formattedTime || '';
+                    const fullTimeStr = card.formattedTime || timeStr;
+
                     const showSecondary = preview && preview !== displayName && preview !== '無文字內容';
                     html += `
                         <div class="timeline-card-item bg-white border border-slate-200 hover:border-indigo-300 hover:shadow-sm rounded-xl p-3.5 transition-all cursor-pointer flex flex-col justify-between" data-card-id="${escapeHtml(card.id)}" data-card-col="${escapeHtml(card.collection)}">
                             <div class="flex-1 min-w-0">
                                 <div class="flex items-center justify-between gap-2 mb-1.5">
                                     <span class="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 truncate max-w-[120px]">${colName}</span>
-                                    <span class="text-[11px] text-slate-400 font-medium shrink-0">${timeStr}</span>
+                                    <span class="text-[11px] text-slate-400 font-medium shrink-0 font-mono" title="${escapeHtml(fullTimeStr)}">${escapeHtml(timeStr)}</span>
                                 </div>
                                 <h4 class="text-sm font-bold text-slate-800 leading-snug break-words line-clamp-2">${displayName}</h4>
                                 ${showSecondary ? `<p class="mt-1 text-xs text-slate-500 line-clamp-2 leading-relaxed break-words">${preview}</p>` : ''}
@@ -636,6 +673,19 @@
                 `;
             });
 
+            if (hasMore) {
+                html += `
+                    <div id="timeline-load-more-container" class="pt-2 pb-6 text-center">
+                        <button type="button" id="timeline-load-more-btn" class="px-5 py-2.5 text-xs font-semibold text-indigo-600 bg-white hover:bg-indigo-50 border border-indigo-200 hover:border-indigo-300 rounded-xl transition-all shadow-xs hover:shadow-sm inline-flex items-center gap-1.5 focus:outline-none">
+                            <span>載入更早的日期紀錄（尚有 ${remainingBucketsCount} 個日期 / ${remainingCardsCount} 張卡片）</span>
+                            <svg class="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                                <polyline points="6 9 12 15 18 9"></polyline>
+                            </svg>
+                        </button>
+                    </div>
+                `;
+            }
+
             container.innerHTML = html;
 
             container.querySelectorAll('.timeline-card-item').forEach(el => {
@@ -647,11 +697,20 @@
                     }, 150);
                 });
             });
+
+            const loadMoreBtn = container.querySelector('#timeline-load-more-btn');
+            if (loadMoreBtn) {
+                loadMoreBtn.addEventListener('click', () => {
+                    timelineVisibleBucketCount += 30;
+                    renderTimelineBrowser({ loadMore: true });
+                });
+            }
         }
 
         function openTimelineBrowser({ fromHistory = false } = {}) {
             const modal = document.getElementById('timeline-browser-modal');
             if (!modal) return;
+            timelineVisibleBucketCount = 20;
             renderTimelineBrowser();
             modal.classList.remove('hidden');
             keyLayers.push({ name: 'timeline-browser', keys: modalKeys(closeTimelineBrowser) });
@@ -3103,43 +3162,51 @@
                 wrapper.setAttribute('data-name', cat.name);
                 
                 const header = document.createElement('h2');
-                header.className = 'text-lg font-bold text-slate-800 mb-4 flex items-center justify-between';
+                header.className = 'text-base font-bold text-slate-800 mb-4 flex items-center justify-between gap-2 min-w-0';
                 
                 const addBtnHtml = `
-                    <button class="add-item-btn-dynamic text-slate-400 hover:text-indigo-600 bg-slate-50 hover:bg-indigo-50 border border-slate-200 w-7 h-7 rounded-md transition-colors flex flex-shrink-0 items-center justify-center focus:outline-none shadow-sm" data-col="${cat.id}" data-name="${escapeHtml(cat.name || '')}" title="在此分類新增">
+                    <button class="add-item-btn-dynamic text-slate-400 hover:text-indigo-600 bg-slate-50 hover:bg-indigo-50 border border-slate-200 w-7 h-7 rounded-md transition-colors flex shrink-0 items-center justify-center focus:outline-none shadow-xs" data-col="${cat.id}" data-name="${escapeHtml(cat.name || '')}" title="在此分類新增">
                         <i class="fas fa-plus text-xs"></i>
                     </button>
                 `;
 
                 const isTimeSort = getCategorySortMode(cat.id) === 'time';
                 const sortBtnHtml = `
-                    <button type="button" class="sort-toggle-btn-dynamic text-xs font-normal ${isTimeSort ? 'text-indigo-700 bg-indigo-100 border-indigo-300' : 'text-slate-500 bg-slate-50 border-slate-200 hover:bg-slate-100'} border px-2 py-1 rounded-md transition-colors flex items-center gap-1 focus:outline-none shadow-xs" data-col="${cat.id}" title="${isTimeSort ? '依加入時間排序（拖曳已鎖定），點擊切換為自訂排序' : '自訂排序，點擊切換為加入時間排序'}">
-                        <svg class="h-3 w-3 inline-block" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <button type="button" class="sort-toggle-btn-dynamic text-xs font-normal ${isTimeSort ? 'text-indigo-700 bg-indigo-100 border-indigo-300' : 'text-slate-500 bg-slate-50 border-slate-200 hover:bg-slate-100'} border h-7 px-2 rounded-md transition-colors flex shrink-0 items-center gap-1 focus:outline-none shadow-xs whitespace-nowrap" data-col="${cat.id}" title="${isTimeSort ? '依加入時間排序（拖曳已鎖定），點擊切換為自訂排序' : '自訂排序，點擊切換為加入時間排序'}">
+                        <svg class="h-3 w-3 shrink-0 inline-block" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                             <circle cx="12" cy="12" r="10"></circle>
                             <polyline points="12 6 12 12 16 14"></polyline>
                         </svg>
-                        <span class="hidden sm:inline sort-toggle-label">${isTimeSort ? '時間' : '自訂'}</span>
+                        <span class="sort-toggle-label whitespace-nowrap">${isTimeSort ? '時間' : '自訂'}</span>
                     </button>
                 `;
 
                 let controlsHtml = '';
                 if (cat.type === 'todo') {
                     controlsHtml = `
-                    <div class="flex items-center gap-2">
+                    <div class="flex items-center gap-1.5 shrink-0">
                         ${sortBtnHtml}
                         ${addBtnHtml}
-                        <button class="toggle-completed-btn-dynamic text-xs font-normal text-slate-500 hover:text-indigo-600 bg-slate-50 border border-slate-200 hover:bg-indigo-50 px-2 py-1 rounded-md transition-colors flex items-center gap-1 focus:outline-none shadow-sm" data-col="${cat.id}">
-                            <i class="fas fa-eye-slash toggle-icon"></i> <span class="hidden sm:inline toggle-text">隱藏已完成</span>
+                        <button class="toggle-completed-btn-dynamic w-7 h-7 rounded-md text-slate-500 hover:text-indigo-600 bg-slate-50 border border-slate-200 hover:bg-indigo-50 transition-colors flex shrink-0 items-center justify-center focus:outline-none shadow-xs" data-col="${cat.id}" title="隱藏已完成項目">
+                            <i class="fas fa-eye-slash toggle-icon text-xs"></i>
+                            <span class="sr-only toggle-text">隱藏已完成</span>
                         </button>
-                        <button class="delete-completed-btn-dynamic text-xs font-normal text-rose-500 hover:text-rose-700 bg-rose-50 border border-rose-200 hover:bg-rose-100 px-2 py-1 rounded-md transition-colors flex items-center gap-1 focus:outline-none shadow-sm" data-col="${cat.id}">
-                            <i class="fas fa-trash-alt"></i> <span class="hidden sm:inline">清空已完成</span>
+                        <button class="delete-completed-btn-dynamic w-7 h-7 rounded-md text-rose-500 hover:text-rose-700 bg-rose-50 border border-rose-200 hover:bg-rose-100 transition-colors flex shrink-0 items-center justify-center focus:outline-none shadow-xs" data-col="${cat.id}" title="清空已完成項目">
+                            <i class="fas fa-trash-alt text-xs"></i>
+                            <span class="sr-only">清空已完成</span>
                         </button>
                     </div>`;
                 } else {
-                    controlsHtml = `<div class="flex items-center gap-2">${sortBtnHtml}${addBtnHtml}</div>`;
+                    controlsHtml = `<div class="flex items-center gap-1.5 shrink-0">${sortBtnHtml}${addBtnHtml}</div>`;
                 }
                 
-                let titleHtml = `<div class="flex items-center"><i class="${cat.icon || 'fas fa-folder'} text-indigo-500 mr-2 text-xl"></i>${escapeHtml(cat.name || '')} <span id="count-${cat.id}" class="bg-indigo-100 text-indigo-800 text-xs px-2 py-0.5 rounded-full font-bold ml-2">0</span></div>` + controlsHtml;
+                let titleHtml = `
+                    <div class="flex items-center min-w-0 mr-1 flex-1">
+                        <i class="${cat.icon || 'fas fa-folder'} text-indigo-500 mr-2 text-lg shrink-0"></i>
+                        <span class="truncate font-bold text-slate-800" title="${escapeHtml(cat.name || '')}">${escapeHtml(cat.name || '')}</span>
+                        <span id="count-${cat.id}" class="bg-indigo-100 text-indigo-800 text-xs px-2 py-0.5 rounded-full font-bold ml-1.5 shrink-0">0</span>
+                    </div>
+                ` + controlsHtml;
                 header.innerHTML = titleHtml;
                 wrapper.appendChild(header);
                 
@@ -3173,14 +3240,18 @@
                             const text = toggleBtn.querySelector('.toggle-text');
                             if (isHidden) {
                                 list.classList.add('hide-completed-mode');
-                                icon.className = 'fas fa-eye text-indigo-500 toggle-icon';
-                                text.innerText = '顯示已完成';
-                                text.classList.add('text-indigo-600', 'font-semibold');
+                                if (icon) icon.className = 'fas fa-eye text-indigo-600 toggle-icon text-xs';
+                                if (text) text.innerText = '顯示已完成';
+                                toggleBtn.title = '顯示已完成項目';
+                                toggleBtn.classList.add('bg-indigo-50', 'border-indigo-300', 'text-indigo-600');
+                                toggleBtn.classList.remove('bg-slate-50', 'border-slate-200', 'text-slate-500');
                             } else {
                                 list.classList.remove('hide-completed-mode');
-                                icon.className = 'fas fa-eye-slash toggle-icon';
-                                text.innerText = '隱藏已完成';
-                                text.classList.remove('text-indigo-600', 'font-semibold');
+                                if (icon) icon.className = 'fas fa-eye-slash toggle-icon text-xs';
+                                if (text) text.innerText = '隱藏已完成';
+                                toggleBtn.title = '隱藏已完成項目';
+                                toggleBtn.classList.remove('bg-indigo-50', 'border-indigo-300', 'text-indigo-600');
+                                toggleBtn.classList.add('bg-slate-50', 'border-slate-200', 'text-slate-500');
                             }
                         });
                     }
