@@ -72,6 +72,7 @@
         import { StorageController } from './js/storage-controller.mjs';
         import * as LocalDb from './js/local-db.mjs';
         import { buildTimelineBuckets, getCardTimestamp, getCardDisplayName } from './timeline-browser.mjs';
+        import { buildTimelineTrendData, generateTrendSvg } from './timeline-analytics.mjs';
         import { selectDailySparks, getTodayDateString } from './daily-sparks.mjs';
 
         // --- Firebase 初始化 (BYOD 架構) ---
@@ -574,6 +575,142 @@
         }
 
         let timelineVisibleBucketCount = 20;
+        let timelineTrendRange = 30;
+        let timelineTrendCollapsed = false;
+
+        function renderTimelineTrend(buckets) {
+            const trendNav = document.getElementById('timeline-trend-navigator');
+            if (!trendNav) return;
+
+            if (!buckets || buckets.length === 0) {
+                trendNav.classList.add('hidden');
+                return;
+            }
+            trendNav.classList.remove('hidden');
+
+            const trendData = buildTimelineTrendData({
+                buckets,
+                days: timelineTrendRange,
+                now: new Date()
+            });
+
+            // 1. 更新頂部摘要 Badge
+            const summaryBadge = document.getElementById('timeline-trend-summary-badge');
+            if (summaryBadge && trendData.summary) {
+                const s = trendData.summary;
+                summaryBadge.textContent = `近 ${s.days} 天 ${s.totalInRange} 張 · 7日均值 ${s.maxMa7} · 最高單日 ${s.maxDailyCount} 張`;
+            }
+
+            // 2. 切換範圍按鈕狀態
+            trendNav.querySelectorAll('.timeline-trend-range-btn').forEach(btn => {
+                const range = Number(btn.getAttribute('data-range'));
+                const isActive = range === timelineTrendRange;
+                btn.classList.toggle('bg-white', isActive);
+                btn.classList.toggle('text-indigo-700', isActive);
+                btn.classList.toggle('shadow-2xs', isActive);
+                btn.classList.toggle('text-slate-600', !isActive);
+            });
+
+            // 3. 收合/展開狀態控制
+            const bodyEl = document.getElementById('timeline-trend-body');
+            const toggleIcon = document.getElementById('timeline-trend-toggle-icon');
+            if (bodyEl) {
+                bodyEl.classList.toggle('hidden', timelineTrendCollapsed);
+            }
+            if (toggleIcon) {
+                toggleIcon.classList.toggle('rotate-180', timelineTrendCollapsed);
+            }
+
+            if (timelineTrendCollapsed) return;
+
+            // 4. 生成並插入 SVG
+            const chartContainer = document.getElementById('timeline-trend-chart-container');
+            if (chartContainer) {
+                chartContainer.innerHTML = generateTrendSvg(trendData, { width: 640, height: 86 });
+
+                // 綁定 Hover Scrubber 互動
+                const scrubberLine = chartContainer.querySelector('#trend-scrubber-line');
+                const scrubberDot = chartContainer.querySelector('#trend-scrubber-dot');
+                const hoverDateEl = document.getElementById('timeline-trend-hover-date');
+                const hoverStatsEl = document.getElementById('timeline-trend-hover-stats');
+                const defaultHoverDateText = '滑鼠移至圖表可檢視日期記錄，點擊直接跳轉該日';
+
+                chartContainer.querySelectorAll('.trend-hit-column').forEach(zone => {
+                    const idx = Number(zone.getAttribute('data-index'));
+                    const dateKey = zone.getAttribute('data-date-key');
+                    const count = Number(zone.getAttribute('data-count') || 0);
+                    const ma = zone.getAttribute('data-ma');
+                    const point = trendData.points[idx];
+
+                    zone.addEventListener('mouseenter', () => {
+                        const cx = Number(zone.getAttribute('x')) + Number(zone.getAttribute('width')) / 2;
+                        if (scrubberLine) {
+                            scrubberLine.setAttribute('x1', cx);
+                            scrubberLine.setAttribute('x2', cx);
+                            scrubberLine.style.opacity = '1';
+                        }
+                        if (scrubberDot && point) {
+                            const maxScale = Math.max(trendData.summary.maxDailyCount || 0, trendData.summary.maxMa7 || 0, 4);
+                            const dotY = 10 + (86 - 10 - 22) - (point.ma7 / maxScale) * (86 - 10 - 22);
+                            scrubberDot.setAttribute('cx', cx);
+                            scrubberDot.setAttribute('cy', dotY);
+                            scrubberDot.style.opacity = '1';
+                        }
+
+                        if (hoverDateEl) {
+                            const isToday = point?.isToday;
+                            const todaySuffix = isToday ? ' (今天)' : '';
+                            hoverDateEl.textContent = `${dateKey}${todaySuffix} · ${count} 張卡片 (7日均值 ${ma})`;
+                        }
+                        if (hoverStatsEl) {
+                            if (count > 0 && point?.categoryCounts) {
+                                const topCats = Object.entries(point.categoryCounts)
+                                    .sort((a, b) => b[1] - a[1])
+                                    .slice(0, 2)
+                                    .map(([k, v]) => `${k} (${v})`)
+                                    .join('、');
+                                hoverStatsEl.textContent = `主要：${topCats} · 點擊跳轉`;
+                            } else {
+                                hoverStatsEl.textContent = '此日無記錄';
+                            }
+                        }
+                    });
+
+                    zone.addEventListener('mouseleave', () => {
+                        if (scrubberLine) scrubberLine.style.opacity = '0';
+                        if (scrubberDot) scrubberDot.style.opacity = '0';
+                        if (hoverDateEl) hoverDateEl.textContent = defaultHoverDateText;
+                        if (hoverStatsEl) hoverStatsEl.textContent = '';
+                    });
+
+                    zone.addEventListener('click', () => {
+                        if (count > 0) {
+                            scrollToTimelineDate(dateKey, buckets);
+                        }
+                    });
+                });
+            }
+        }
+
+        function scrollToTimelineDate(dateKey, allBuckets) {
+            if (!dateKey || dateKey === 'unknown') return;
+            let bucketEl = document.getElementById(`timeline-bucket-${dateKey}`);
+            if (!bucketEl && Array.isArray(allBuckets)) {
+                const targetIdx = allBuckets.findIndex(b => b.dateKey === dateKey);
+                if (targetIdx >= 0) {
+                    timelineVisibleBucketCount = Math.max(timelineVisibleBucketCount, targetIdx + 10);
+                    renderTimelineBrowser({ loadMore: true });
+                    bucketEl = document.getElementById(`timeline-bucket-${dateKey}`);
+                }
+            }
+            if (bucketEl) {
+                bucketEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                bucketEl.classList.add('ring-2', 'ring-indigo-400', 'bg-indigo-50/50', 'rounded-xl', 'transition-all', 'duration-500');
+                setTimeout(() => {
+                    bucketEl.classList.remove('ring-2', 'ring-indigo-400', 'bg-indigo-50/50', 'rounded-xl');
+                }, 1500);
+            }
+        }
 
         function renderTimelineBrowser({ loadMore = false } = {}) {
             const container = document.getElementById('timeline-browser-content');
@@ -591,10 +728,13 @@
             if (buckets.length === 0) {
                 container.innerHTML = '';
                 if (emptyEl) emptyEl.classList.remove('hidden');
+                renderTimelineTrend([]);
                 return;
             }
 
             if (emptyEl) emptyEl.classList.add('hidden');
+
+            renderTimelineTrend(buckets);
 
             const totalCards = buckets.reduce((acc, b) => acc + b.items.length, 0);
             const totalDates = buckets.length;
@@ -602,7 +742,7 @@
             if (modal) {
                 const subtitleEl = modal.querySelector('#timeline-browser-title + p');
                 if (subtitleEl) {
-                    subtitleEl.innerHTML = `依卡片加入時間倒序分組排列，點擊卡片可快速定位跳轉。<span class="ml-2 font-medium text-indigo-600">共 ${totalCards} 張卡片 · 跨越 ${totalDates} 個記錄日</span>`;
+                    subtitleEl.innerHTML = `依卡片加入時間倒序分組排列，點擊卡片可直接開啟編輯。<span class="ml-2 font-medium text-indigo-600">共 ${totalCards} 張卡片 · 跨越 ${totalDates} 個記錄日</span>`;
                 }
             }
 
@@ -618,7 +758,7 @@
             let html = '';
             visibleBuckets.forEach(bucket => {
                 html += `
-                    <div class="timeline-bucket">
+                    <div class="timeline-bucket" id="timeline-bucket-${escapeHtml(bucket.dateKey || 'unknown')}">
                         <div class="sticky top-0 z-10 flex items-center justify-between gap-2 mb-3 pb-1.5 pt-1 border-b border-slate-200/90 bg-slate-50/95 backdrop-blur-xs">
                             <div class="flex items-center gap-2 min-w-0">
                                 <span class="text-xs font-bold text-indigo-700 bg-indigo-50 border border-indigo-200 px-2.5 py-0.5 rounded-md shrink-0">${escapeHtml(bucket.title)}</span>
@@ -656,11 +796,14 @@
                                 <h4 class="text-sm font-bold text-slate-800 leading-snug break-words line-clamp-2">${displayName}</h4>
                                 ${showSecondary ? `<p class="mt-1 text-xs text-slate-500 line-clamp-2 leading-relaxed break-words">${preview}</p>` : ''}
                             </div>
-                            <div class="mt-2.5 pt-2 border-t border-slate-50 flex items-center justify-end">
-                                <span class="text-xs text-indigo-600 font-semibold flex items-center gap-1">
-                                    前往定位
+                            <div class="mt-2.5 pt-2 border-t border-slate-50 flex items-center justify-between">
+                                <span class="text-[11px] text-slate-400 font-mono">${escapeHtml(timeStr)}</span>
+                                <span class="text-xs text-indigo-600 font-semibold flex items-center gap-1 group-hover:text-indigo-700">
+                                    開啟卡片
                                     <svg class="h-3 w-3 inline-block" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                                        <polyline points="9 18 15 12 9 6"></polyline>
+                                        <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path>
+                                        <polyline points="15 3 21 3 21 9"></polyline>
+                                        <line x1="10" y1="14" x2="21" y2="3"></line>
                                     </svg>
                                 </span>
                             </div>
@@ -689,12 +832,17 @@
             container.innerHTML = html;
 
             container.querySelectorAll('.timeline-card-item').forEach(el => {
-                el.addEventListener('click', () => {
+                el.addEventListener('click', (e) => {
+                    if (isInteractiveCardTarget(e.target)) return;
                     const cardId = el.getAttribute('data-card-id');
+                    const cardCol = el.getAttribute('data-card-col');
                     closeTimelineBrowser();
                     setTimeout(() => {
-                        scrollAndHighlightCard(cardId);
-                    }, 150);
+                        const item = findCardInCurrentState(cardId, cardCol);
+                        if (item && cardCol) {
+                            openEditor(item.id, item.text, cardCol);
+                        }
+                    }, 120);
                 });
             });
 
@@ -711,6 +859,7 @@
             const modal = document.getElementById('timeline-browser-modal');
             if (!modal) return;
             timelineVisibleBucketCount = 20;
+            setupTimelineBrowserTrendEvents();
             renderTimelineBrowser();
             modal.classList.remove('hidden');
             keyLayers.push({ name: 'timeline-browser', keys: modalKeys(closeTimelineBrowser) });
@@ -725,6 +874,32 @@
             const modal = document.getElementById('timeline-browser-modal');
             if (modal) modal.classList.add('hidden');
             keyLayers.pop('timeline-browser');
+        }
+
+        function setupTimelineBrowserTrendEvents() {
+            const trendNav = document.getElementById('timeline-trend-navigator');
+            if (!trendNav || trendNav.dataset.bound === 'true') return;
+            trendNav.dataset.bound = 'true';
+
+            // 範圍切換按鈕事件
+            trendNav.querySelectorAll('.timeline-trend-range-btn').forEach(btn => {
+                btn.addEventListener('click', () => {
+                    const range = Number(btn.getAttribute('data-range'));
+                    if (range && range !== timelineTrendRange) {
+                        timelineTrendRange = range;
+                        renderTimelineBrowser({ loadMore: true });
+                    }
+                });
+            });
+
+            // 折疊開關按鈕事件
+            const toggleBtn = document.getElementById('timeline-trend-toggle-btn');
+            if (toggleBtn) {
+                toggleBtn.addEventListener('click', () => {
+                    timelineTrendCollapsed = !timelineTrendCollapsed;
+                    renderTimelineBrowser({ loadMore: true });
+                });
+            }
         }
 
         function findCardInCurrentState(cardId, cardCol) {
@@ -2981,6 +3156,7 @@
         document.getElementById('timeline-browser-modal')?.addEventListener('click', event => {
             if (event.target === event.currentTarget) closeTimelineBrowser();
         });
+        setupTimelineBrowserTrendEvents();
         document.getElementById('inbox-sort-toggle-btn')?.addEventListener('click', () => {
             const currentMode = getCategorySortMode('inbox');
             const nextMode = currentMode === 'time' ? 'custom' : 'time';
