@@ -1,4 +1,4 @@
-const CACHE_NAME = 'ai-brain-v12';
+const CACHE_NAME = 'ai-brain-v13';
 const ASSETS = [
   './',
   './index.html',
@@ -15,6 +15,9 @@ const ASSETS = [
   './js/note-indexer.mjs',
   './js/focus-view.mjs',
   './js/editor-loader.mjs',
+  './js/controllers/focus-controller.mjs',
+  './js/controllers/graph-controller.mjs',
+  './js/controllers/editor-controller.mjs',
   './js/local-db.mjs',
   './js/storage-controller.mjs',
   './js/keyboard-layers.js',

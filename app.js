@@ -75,9 +75,9 @@
         import { buildTimelineTrendData, generateTrendSvg } from './timeline-analytics.mjs';
         import { selectDailySparks, getTodayDateString } from './daily-sparks.mjs';
         import { sanitizeUrlsInText, findDuplicateUrlCard, getCardResearchStatus } from './card-hygiene.mjs';
-        import { extractNoteSearchText, buildBlocksFromPastedText, mergeBlocksIntoEditorData } from './js/note-indexer.mjs';
-        import { filterFocusCards, summarizeFocusStats, getDomainLabel } from './js/focus-view.mjs';
-        import { ensureEditorJsLoaded } from './js/editor-loader.mjs';
+        import { createFocusController } from './js/controllers/focus-controller.mjs';
+        import { createGraphController } from './js/controllers/graph-controller.mjs';
+        import { createEditorController } from './js/controllers/editor-controller.mjs';
 
         // --- Firebase 初始化 (BYOD 架構) ---
         let firebaseConfig = null;
@@ -360,7 +360,7 @@
                 derivedViewsRefreshTimer = null;
                 renderDailySparks();
                 refreshOpenTagBrowser();
-                if (activeFocusCategoryId) renderCategoryFocusView();
+                if (focusController?.getActiveCategoryId()) focusController.renderCategoryFocusView();
                 renderAutomaticResearchScheduleStatus();
                 if (isAutomaticResearchDataReady()) scheduleAutomaticResearchCheck();
             }, 150);
@@ -2729,394 +2729,24 @@
             keyLayers.pop('tag-browser');
         }
 
-        let graphViewer = null;
+        const graphController = createGraphController({
+            getState: () => ({ currentInboxItems, currentItemsByCollection, currentTags, currentCategories }),
+            keyLayers,
+            modalKeys,
+            escapeHtml,
+            scrollAndHighlightCard
+        });
 
-        async function openKnowledgeGraph({ fromHistory = false } = {}) {
-            const modal = document.getElementById('knowledge-graph-modal');
-            modal.classList.remove('hidden');
-            keyLayers.push({ name: 'knowledge-graph', keys: modalKeys(closeKnowledgeGraph) });
-            if (!fromHistory) history.pushState({ overlay: 'knowledge-graph' }, '', window.location.href);
-
-            const allCards = [
-                ...(Array.isArray(currentInboxItems) ? currentInboxItems.map(c => ({ ...c, collection: 'inbox' })) : []),
-                ...[...(currentItemsByCollection instanceof Map ? currentItemsByCollection.entries() : [])].flatMap(([col, items]) =>
-                    (Array.isArray(items) ? items.map(c => ({ ...c, collection: col })) : [])
-                )
-            ];
-
-            const tagNameMap = new Map((currentTags || []).map(t => [t.id, t.name]));
-            const enrichedCards = allCards.map(c => {
-                let resolvedTags = Array.isArray(c.tags) ? [...c.tags] : [];
-                if (resolvedTags.length === 0 && Array.isArray(c.tagIds)) {
-                    resolvedTags = c.tagIds.map(id => tagNameMap.get(id)).filter(Boolean);
-                }
-                return {
-                    ...c,
-                    tags: resolvedTags
-                };
-            });
-
-            const { buildClientGraphData } = await import('./js/knowledge-graph-data.mjs');
-            const { KnowledgeGraphViewer, getCategoryColor } = await import('./js/knowledge-graph-engine.mjs');
-
-            const categoryMap = {
-                inbox: '收件匣',
-                todos: '待辦事項',
-                learning: '學習筆記',
-                ideas: '點子庫',
-                bookmarks: '收藏貼文'
-            };
-            (currentCategories || []).forEach(c => {
-                if (c.id && c.name) categoryMap[c.id] = c.name;
-            });
-
-            // 讀取儲存的自訂語意實體對齊快取
-            let customEntities = [];
-            try {
-                const cached = localStorage.getItem('my_ai_brain_dynamic_entities');
-                if (cached) customEntities = JSON.parse(cached);
-            } catch (e) {}
-
-            const graphData = buildClientGraphData({
-                cards: enrichedCards,
-                customEntities,
-                autoExtractEntities: true,
-                minWeight: 3,
-                maxEdgesPerNode: 5
-            });
-            const canvas = document.getElementById('knowledge-graph-canvas');
-
-            if (graphViewer) {
-                graphViewer.stop();
-            }
-
-            graphViewer = new KnowledgeGraphViewer({
-                canvas,
-                graphData,
-                categoryMap,
-                onNodeSelect: (node, neighbors) => {
-                    renderGraphDrawer(node, neighbors);
-                },
-                onCanvasClick: () => {
-                    closeGraphDrawer();
-                }
-            });
-
-            graphViewer.start();
-
-            // 渲染動態多維群組過濾 Chips (全部 / 分類 / 高頻標籤)
-            renderGraphGroupChips(graphData, categoryMap, getCategoryColor);
-
-            // 綁定 AI 語意對齊按鈕
-            const alignSemanticsBtn = document.getElementById('graph-align-semantics-btn');
-            const alignSemanticsText = document.getElementById('graph-align-semantics-text');
-            if (alignSemanticsBtn) {
-                alignSemanticsBtn.onclick = async () => {
-                    const apiKey = document.getElementById('api-key-input')?.value || localStorage.getItem('geminiApiKey');
-                    if (!apiKey) {
-                        alert('請先在「系統設定」中填入 Google Gemini API Key，即可啟用 AI 語意對齊。');
-                        return;
-                    }
-
-                    alignSemanticsBtn.disabled = true;
-                    const prevText = alignSemanticsText ? alignSemanticsText.textContent : '語意對齊';
-                    if (alignSemanticsText) alignSemanticsText.textContent = '對齊中...';
-
-                    try {
-                        const targetModel = localStorage.getItem('geminiModel') || 'gemini-2.5-flash';
-                        // 挑選最多 35 張代表性卡片
-                        const cardSamples = enrichedCards.slice(0, 35).map(c => {
-                            const title = c.text?.replace(/https?:\/\/[^\s]+/g, '').trim() || '';
-                            const tldr = c.researchSummary || c.tldr || '';
-                            const tags = (c.tags || []).join(',');
-                            return `[${c.collection || 'inbox'}] ${title} ${tldr ? 'TLDR:' + tldr : ''} Tags:${tags}`;
-                        }).join('\n');
-
-                        const prompt = `你是一個專業知識圖譜架構師。請分析以下卡片，提煉出 10 到 30 個貫穿多張卡片的核心概念或技術實體名詞（例如 FastMCP, CLABSI, Prompt Engineering, Rust 等），將同義詞或中英文歸納為標準繁體中文或業界通用英文。請只回傳 JSON 字串陣列，例如 ["實體A", "實體B"]，不要任何 Markdown 或額外文字：\n${cardSamples}`;
-
-                        const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${targetModel}:generateContent?key=${apiKey}`, {
-                            method: 'POST',
-                            headers: { 'Content-Type': 'application/json' },
-                            body: JSON.stringify({
-                                contents: [{ parts: [{ text: prompt }] }]
-                            })
-                        });
-
-                        const data = await response.json();
-                        if (data.error) throw new Error(data.error.message);
-                        const rawResp = data.candidates?.[0]?.content?.parts?.[0]?.text?.trim() || '[]';
-                        const cleanJson = rawResp.replace(/^```json\s*/i, '').replace(/^```\s*/, '').replace(/\s*```$/, '').trim();
-                        const parsedEntities = JSON.parse(cleanJson);
-
-                        if (Array.isArray(parsedEntities) && parsedEntities.length > 0) {
-                            localStorage.setItem('my_ai_brain_dynamic_entities', JSON.stringify(parsedEntities));
-                            localStorage.setItem('my_ai_brain_entities_updated_at', Date.now().toString());
-                            // 立即以新實體重新整理圖譜
-                            openKnowledgeGraph({ fromHistory: true });
-                            if (alignSemanticsText) alignSemanticsText.textContent = `已對齊 (${parsedEntities.length})`;
-                        } else {
-                            throw new Error('未取得有效實體');
-                        }
-                    } catch (err) {
-                        console.error('語意對齊失敗：', err);
-                        alert(`語意對齊失敗：${err.message || '未知錯誤'}`);
-                        if (alignSemanticsText) alignSemanticsText.textContent = prevText;
-                    } finally {
-                        alignSemanticsBtn.disabled = false;
-                        setTimeout(() => {
-                            if (alignSemanticsText) alignSemanticsText.textContent = '語意對齊';
-                        }, 3000);
-                    }
-                };
-            }
-
-            // 綁定標籤顯示切換模式按鈕 (焦點模式 vs 全顯防撞模式)
-            const toggleLabelsBtn = document.getElementById('graph-toggle-labels-btn');
-            const toggleLabelsText = document.getElementById('graph-toggle-labels-text');
-            if (toggleLabelsBtn) {
-                if (toggleLabelsText) toggleLabelsText.textContent = '標籤：焦點';
-                toggleLabelsBtn.onclick = () => {
-                    const newMode = graphViewer.toggleLabelMode();
-                    if (toggleLabelsText) {
-                        toggleLabelsText.textContent = newMode === 'all' ? '標籤：全部' : '標籤：焦點';
-                    }
-                };
-            }
-
-            // 綁定搜尋輸入框
-            const searchInput = document.getElementById('graph-search-input');
-            if (searchInput) {
-                searchInput.value = '';
-                searchInput.oninput = () => {
-                    const val = searchInput.value.trim().toLowerCase();
-                    if (!val) {
-                        graphViewer.deselect();
-                        closeGraphDrawer();
-                        return;
-                    }
-                    const match = graphData.nodes.find(n =>
-                        n.title.toLowerCase().includes(val) ||
-                        n.entities.some(e => e.toLowerCase().includes(val)) ||
-                        n.tags.some(t => t.toLowerCase().includes(val))
-                    );
-                    if (match) {
-                        graphViewer.focusOnNode(match.id);
-                    }
-                };
-            }
-
-            // 綁定重設視角按鈕
-            const resetBtn = document.getElementById('graph-reset-view-btn');
-            if (resetBtn) {
-                resetBtn.onclick = () => {
-                    graphViewer.centerView();
-                    graphViewer.deselect();
-                    graphViewer.setFilterGroup(null);
-                    renderGraphGroupChips(graphData, categoryMap, getCategoryColor);
-                    closeGraphDrawer();
-                };
-            }
-
-            // 更新左下角統計提示
-            const statsHint = document.getElementById('graph-stats-hint');
-            if (statsHint) {
-                statsHint.textContent = `共 ${graphData.nodes.length} 個節點、${graphData.edges.length} 條關聯線 | 支援滾輪/雙指縮放與拖曳`;
-            }
+        async function openKnowledgeGraph(options = {}) {
+            return graphController.openKnowledgeGraph(options);
         }
 
-        function closeKnowledgeGraph({ fromHistory = false } = {}) {
-            if (!fromHistory && history.state?.overlay === 'knowledge-graph') {
-                history.back();
-                return;
-            }
-            const modal = document.getElementById('knowledge-graph-modal');
-            if (modal) modal.classList.add('hidden');
-            keyLayers.pop('knowledge-graph');
-            if (graphViewer) {
-                graphViewer.stop();
-            }
-            closeGraphDrawer();
-        }
-
-        function renderGraphDrawer(node, neighbors = []) {
-            const drawer = document.getElementById('knowledge-graph-drawer');
-            if (!drawer) return;
-            drawer.classList.remove('translate-x-full');
-
-            const catEl = document.getElementById('graph-drawer-category');
-            const catName = graphViewer?.categoryMap?.[node.category] || node.category;
-            catEl.textContent = catName;
-
-            const titleEl = document.getElementById('graph-drawer-title');
-            titleEl.textContent = node.title || '無標題';
-
-            const tldrEl = document.getElementById('graph-drawer-tldr');
-            if (node.tldr) {
-                tldrEl.textContent = `TL;DR：${node.tldr}`;
-                tldrEl.classList.remove('hidden');
-            } else {
-                tldrEl.classList.add('hidden');
-            }
-
-            // 標籤與實體
-            const tagsContainer = document.getElementById('graph-drawer-tags');
-            tagsContainer.replaceChildren();
-
-            (node.entities || []).forEach(entity => {
-                const span = document.createElement('span');
-                span.className = 'rounded-full bg-indigo-900/80 text-indigo-300 border border-indigo-700/60 px-2 py-0.5 text-[11px] font-semibold';
-                span.textContent = `#${entity}`;
-                tagsContainer.appendChild(span);
-            });
-
-            (node.tags || []).forEach(tag => {
-                const span = document.createElement('span');
-                span.className = 'rounded-full bg-slate-800 text-slate-300 border border-slate-700 px-2 py-0.5 text-[11px]';
-                span.textContent = tag;
-                tagsContainer.appendChild(span);
-            });
-
-            // 關聯節點列表
-            const linksCount = document.getElementById('graph-drawer-links-count');
-            linksCount.textContent = String(neighbors.length);
-
-            const linksList = document.getElementById('graph-drawer-links');
-            linksList.replaceChildren();
-
-            if (neighbors.length === 0) {
-                const li = document.createElement('li');
-                li.className = 'text-slate-500 italic py-2 text-center';
-                li.textContent = '無直接雙向關聯節點';
-                linksList.appendChild(li);
-            } else {
-                neighbors.forEach(({ node: targetNode, edge }) => {
-                    const li = document.createElement('li');
-                    li.className = 'group flex items-center justify-between p-2 rounded-xl bg-slate-800/40 hover:bg-slate-800 border border-slate-800/80 cursor-pointer transition-colors';
-
-                    const sharedText = [
-                        ...(edge.sharedEntities || []),
-                        ...(edge.sharedTags || [])
-                    ].slice(0, 2).join(', ');
-
-                    li.innerHTML = `
-                        <div class="min-w-0 flex-1 pr-2">
-                            <div class="font-medium text-slate-200 group-hover:text-indigo-300 truncate">${escapeHtml(targetNode.title)}</div>
-                            <div class="text-[10px] text-slate-400 mt-0.5">共享：${escapeHtml(sharedText || '關鍵關聯')}</div>
-                        </div>
-                        <span class="text-[10px] font-bold text-indigo-400 bg-indigo-950/60 px-1.5 py-0.5 rounded shrink-0">W: ${edge.weight}</span>
-                    `;
-
-                    li.onclick = () => {
-                        if (graphViewer) {
-                            graphViewer.focusOnNode(targetNode.id);
-                        }
-                    };
-                    linksList.appendChild(li);
-                });
-            }
-
-            // 定位按鈕
-            const locateBtn = document.getElementById('graph-locate-card-btn');
-            locateBtn.onclick = () => {
-                closeKnowledgeGraph();
-                locateCardInBoard(node.id, node.category);
-            };
+        function closeKnowledgeGraph(options = {}) {
+            return graphController.closeKnowledgeGraph(options);
         }
 
         function closeGraphDrawer() {
-            const drawer = document.getElementById('knowledge-graph-drawer');
-            if (drawer) drawer.classList.add('translate-x-full');
-        }
-
-        function renderGraphGroupChips(graphData, categoryMap, getCategoryColor) {
-            const container = document.getElementById('graph-entity-chips');
-            if (!container) return;
-            container.replaceChildren();
-
-            let activeFilterKey = 'all';
-            const buttons = [];
-
-            function updateActiveState(key) {
-                activeFilterKey = key;
-                buttons.forEach(({ key: k, btn }) => {
-                    if (k === activeFilterKey) {
-                        btn.className = 'rounded-full bg-indigo-600 text-white border border-indigo-400 px-3 py-1 text-[11px] font-semibold transition-all shrink-0 shadow-sm';
-                    } else {
-                        btn.className = 'rounded-full bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 px-2.5 py-1 text-[11px] font-medium transition-colors shrink-0';
-                    }
-                });
-            }
-
-            // 1. 全部按鈕
-            const allBtn = document.createElement('button');
-            allBtn.type = 'button';
-            allBtn.textContent = `全部 (${graphData.nodes.length})`;
-            allBtn.onclick = () => {
-                updateActiveState('all');
-                if (graphViewer) {
-                    graphViewer.setFilterGroup(null);
-                }
-            };
-            buttons.push({ key: 'all', btn: allBtn });
-            container.appendChild(allBtn);
-
-            // 2. 真實分類群組 (Category Clusters)
-            const sortedCategories = [...(graphData.categoryClusters?.entries() || [])]
-                .filter(([, ids]) => ids.length > 0)
-                .sort((a, b) => b[1].length - a[1].length);
-
-            sortedCategories.forEach(([catId, ids]) => {
-                const catName = categoryMap[catId] || catId;
-                const catColor = getCategoryColor(catId, catName);
-
-                const btn = document.createElement('button');
-                btn.type = 'button';
-                btn.innerHTML = `<span class="inline-block w-2 h-2 rounded-full mr-1.5 align-middle" style="background-color: ${catColor}"></span>${escapeHtml(catName)} (${ids.length})`;
-                btn.onclick = () => {
-                    updateActiveState(`cat:${catId}`);
-                    if (graphViewer) {
-                        graphViewer.setFilterGroup({ type: 'category', value: catId });
-                    }
-                };
-                buttons.push({ key: `cat:${catId}`, btn });
-                container.appendChild(btn);
-            });
-
-            // 3. 真實高頻標籤群組 (Top Tag Clusters)
-            const sortedTags = [...(graphData.tagClusters?.entries() || [])]
-                .filter(([, ids]) => ids.length > 1)
-                .sort((a, b) => b[1].length - a[1].length)
-                .slice(0, 10);
-
-            sortedTags.forEach(([tagName, ids]) => {
-                const btn = document.createElement('button');
-                btn.type = 'button';
-                btn.textContent = `#${tagName} (${ids.length})`;
-                btn.onclick = () => {
-                    updateActiveState(`tag:${tagName}`);
-                    if (graphViewer) {
-                        graphViewer.setFilterGroup({ type: 'tag', value: tagName });
-                    }
-                };
-                buttons.push({ key: `tag:${tagName}`, btn });
-                container.appendChild(btn);
-            });
-
-            // 預設全選
-            updateActiveState('all');
-        }
-
-        function locateCardInBoard(cardId, categoryId) {
-            setTimeout(() => {
-                const cardEl = document.querySelector(`li[data-id="${cardId}"]`);
-                if (cardEl) {
-                    cardEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
-                    cardEl.classList.add('ring-4', 'ring-indigo-500', 'transition-all', 'duration-500');
-                    setTimeout(() => {
-                        cardEl.classList.remove('ring-4', 'ring-indigo-500');
-                    }, 2500);
-                }
-            }, 350);
+            return graphController.closeGraphDrawer();
         }
 
         function getResearchLogUserId() {
@@ -3473,346 +3103,38 @@
             }
         });
 
-        // ==========================================
-        // 分類聚焦全寬視圖（Focus View）與批次操作 (P1)
-        // ==========================================
-        let activeFocusCategoryId = null;
-        let focusStatusFilter = 'all';
-        let focusDomainFilter = 'all';
-        let focusSearchQuery = '';
-        let focusBatchMode = false;
-        const focusSelectedCardIds = new Set();
+        const focusController = createFocusController({
+            getState: () => ({ currentInboxItems, currentItemsByCollection, currentCategories, currentTags, currentUser, db }),
+            escapeHtml,
+            getLinkPreviewData,
+            getTagNameMap,
+            isInteractiveCardTarget,
+            findCardInCurrentState,
+            openEditor,
+            getCollectionName,
+            showToast: (...args) => showToast(...args),
+            LocalDb,
+            refreshLocalCollection,
+            moveCardWithSubcollections: async (uid, sourceCol, targetCol, id, docData) => {
+                await setDoc(doc(db, 'artifacts', appId, 'users', uid, targetCol, id), docData);
+                await copyCardDetails(sourceCol, targetCol, id, id);
+                await deleteDoc(doc(db, 'artifacts', appId, 'users', uid, sourceCol, id));
+            },
+            buildCardMoveData,
+            updateFirestoreCard: (col, id, patch) => updateDoc(doc(db, 'artifacts', appId, 'users', currentUser.uid, col, id), patch),
+            deleteFirestoreCard: (col, id) => deleteDoc(doc(db, 'artifacts', appId, 'users', currentUser.uid, col, id))
+        });
 
         function openCategoryFocusView(catId) {
-            if (!catId) return;
-            activeFocusCategoryId = catId;
-            focusStatusFilter = 'all';
-            focusDomainFilter = 'all';
-            focusSearchQuery = '';
-            focusBatchMode = false;
-            focusSelectedCardIds.clear();
-
-            const searchInput = document.getElementById('focus-search-input');
-            if (searchInput) searchInput.value = '';
-
-            document.getElementById('category-focus-section')?.classList.remove('hidden');
-            document.getElementById('main-grid-container')?.classList.add('hidden');
-            setupFocusViewEvents();
-            renderCategoryFocusView();
-            document.getElementById('category-focus-section')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+            return focusController.openCategoryFocusView(catId);
         }
 
         function closeCategoryFocusView() {
-            activeFocusCategoryId = null;
-            focusBatchMode = false;
-            focusSelectedCardIds.clear();
-            document.getElementById('category-focus-section')?.classList.add('hidden');
-            document.getElementById('main-grid-container')?.classList.remove('hidden');
-        }
-
-        function getFocusFilteredItems() {
-            if (!activeFocusCategoryId) return [];
-            const rawItems = activeFocusCategoryId === 'inbox'
-                ? currentInboxItems
-                : (currentItemsByCollection.get(activeFocusCategoryId) || []);
-            return filterFocusCards(rawItems, {
-                status: focusStatusFilter,
-                domain: focusDomainFilter,
-                query: focusSearchQuery
-            });
-        }
-
-        function updateFocusBatchActionButtons() {
-            const countEl = document.getElementById('focus-selected-count');
-            const moveSelect = document.getElementById('focus-batch-move-select');
-            const moveBtn = document.getElementById('focus-batch-move-btn');
-            const tagSelect = document.getElementById('focus-batch-tag-select');
-            const tagBtn = document.getElementById('focus-batch-tag-btn');
-            const delBtn = document.getElementById('focus-batch-delete-btn');
-            const selectedCount = focusSelectedCardIds.size;
-
-            if (countEl) countEl.textContent = String(selectedCount);
-            if (moveBtn) moveBtn.disabled = selectedCount === 0 || !moveSelect?.value;
-            if (tagBtn) tagBtn.disabled = selectedCount === 0 || !tagSelect?.value;
-            if (delBtn) delBtn.disabled = selectedCount === 0;
+            return focusController.closeCategoryFocusView();
         }
 
         function renderCategoryFocusView() {
-            if (!activeFocusCategoryId) return;
-            const cat = currentCategories.find(c => c.id === activeFocusCategoryId);
-            const titleEl = document.getElementById('focus-view-title');
-            const countEl = document.getElementById('focus-view-count');
-            const statusContainer = document.getElementById('focus-status-filters');
-            const domainContainer = document.getElementById('focus-domain-filters');
-            const gridEl = document.getElementById('focus-view-grid');
-            const emptyEl = document.getElementById('focus-view-empty');
-            const batchBar = document.getElementById('focus-batch-bar');
-            const batchLabel = document.getElementById('focus-batch-toggle-label');
-            if (!gridEl) return;
-
-            const rawItems = activeFocusCategoryId === 'inbox'
-                ? currentInboxItems
-                : (currentItemsByCollection.get(activeFocusCategoryId) || []);
-            const stats = summarizeFocusStats(rawItems);
-            const filtered = getFocusFilteredItems();
-
-            if (titleEl) titleEl.textContent = cat ? cat.name : (activeFocusCategoryId === 'inbox' ? '收件匣' : activeFocusCategoryId);
-            if (countEl) countEl.textContent = `${filtered.length} / ${stats.total}`;
-            if (batchBar) batchBar.classList.toggle('hidden', !focusBatchMode);
-            if (batchLabel) batchLabel.textContent = focusBatchMode ? '結束多選' : '多選整理';
-
-            // 狀態篩選膠囊
-            if (statusContainer) {
-                const statusDefs = [
-                    { key: 'all', label: `全部 (${stats.total})` },
-                    { key: 'real', label: `有實質筆記 (${stats.real})` },
-                    { key: 'stub', label: `正文受防護 (${stats.stub})` },
-                    { key: 'none', label: `尚未研讀 (${stats.none})` },
-                    { key: 'untagged', label: `無 Tag (${stats.untagged})` }
-                ];
-                statusContainer.innerHTML = statusDefs.map(def => {
-                    const active = focusStatusFilter === def.key;
-                    const cls = active
-                        ? 'bg-indigo-600 text-white border-indigo-600'
-                        : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100';
-                    return `<button type="button" class="focus-status-pill px-2.5 py-1 rounded-full border text-xs font-semibold transition-colors ${cls}" data-status="${def.key}">${def.label}</button>`;
-                }).join('');
-                statusContainer.querySelectorAll('.focus-status-pill').forEach(btn => {
-                    btn.addEventListener('click', () => {
-                        focusStatusFilter = btn.getAttribute('data-status') || 'all';
-                        renderCategoryFocusView();
-                    });
-                });
-            }
-
-            // 網域篩選膠囊
-            if (domainContainer) {
-                const domainKeys = ['all', ...Object.keys(stats.domains).sort((a, b) => stats.domains[b] - stats.domains[a])];
-                domainContainer.innerHTML = domainKeys.map(dom => {
-                    const active = focusDomainFilter === dom;
-                    const cls = active
-                        ? 'bg-slate-800 text-white border-slate-800'
-                        : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50';
-                    const countSuffix = dom === 'all' ? '' : ` (${stats.domains[dom]})`;
-                    return `<button type="button" class="focus-domain-pill px-2.5 py-1 rounded-lg border text-[11px] font-semibold transition-colors ${cls}" data-domain="${dom}">${escapeHtml(getDomainLabel(dom))}${countSuffix}</button>`;
-                }).join('');
-                domainContainer.querySelectorAll('.focus-domain-pill').forEach(btn => {
-                    btn.addEventListener('click', () => {
-                        focusDomainFilter = btn.getAttribute('data-domain') || 'all';
-                        renderCategoryFocusView();
-                    });
-                });
-            }
-
-            // 更新批次下拉選單
-            const moveSelect = document.getElementById('focus-batch-move-select');
-            if (moveSelect) {
-                const prevVal = moveSelect.value;
-                const options = [
-                    '<option value="">搬移至分類...</option>',
-                    ...(activeFocusCategoryId !== 'inbox' ? ['<option value="inbox">收件匣</option>'] : []),
-                    ...currentCategories
-                        .filter(c => c.id !== activeFocusCategoryId)
-                        .map(c => `<option value="${escapeHtml(c.id)}">${escapeHtml(c.name)}</option>`)
-                ];
-                moveSelect.innerHTML = options.join('');
-                if (prevVal) moveSelect.value = prevVal;
-            }
-            const tagSelect = document.getElementById('focus-batch-tag-select');
-            if (tagSelect) {
-                const prevTagVal = tagSelect.value;
-                tagSelect.innerHTML = [
-                    '<option value="">加上 Tag...</option>',
-                    ...currentTags.map(t => `<option value="${escapeHtml(t.id)}">${escapeHtml(t.name)}</option>`)
-                ].join('');
-                if (prevTagVal) tagSelect.value = prevTagVal;
-            }
-
-            // 渲染卡片牆（上限 120 張防爆 DOM）
-            if (filtered.length === 0) {
-                gridEl.innerHTML = '';
-                emptyEl?.classList.remove('hidden');
-                updateFocusBatchActionButtons();
-                return;
-            }
-            emptyEl?.classList.add('hidden');
-            const visibleCards = filtered.slice(0, 120);
-            const tagNameMap = getTagNameMap();
-
-            gridEl.innerHTML = visibleCards.map(item => {
-                const displayName = escapeHtml(getCardDisplayName(item));
-                const { previewHTML, textWithoutUrl } = getLinkPreviewData(item.text);
-                const status = getCardResearchStatus(item);
-                const hasManualNote = Boolean(String(item.noteSearchText || '').trim());
-                const statusBadge = status === 'stub'
-                    ? '<span class="px-2 py-0.5 rounded-md bg-amber-50 border border-amber-200 text-amber-700 text-[10px] font-bold">正文受防護</span>'
-                    : (status === 'real' || hasManualNote)
-                        ? '<span class="px-2 py-0.5 rounded-md bg-emerald-50 border border-emerald-200 text-emerald-700 text-[10px] font-bold">已有筆記</span>'
-                        : '<span class="px-2 py-0.5 rounded-md bg-slate-100 text-slate-500 text-[10px] font-semibold">尚未研讀</span>';
-                const tagHtml = (Array.isArray(item.tagIds) ? item.tagIds : [])
-                    .map(id => tagNameMap.get(String(id)))
-                    .filter(Boolean)
-                    .slice(0, 4)
-                    .map(name => `<span class="px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 text-[10px] font-semibold">${escapeHtml(name)}</span>`)
-                    .join('');
-                const isSelected = focusSelectedCardIds.has(item.id);
-                return `
-                    <article class="focus-card-item rounded-xl border ${isSelected ? 'border-indigo-400 bg-indigo-50/30 ring-1 ring-indigo-300' : 'border-slate-200 bg-white hover:border-indigo-300'} p-3.5 transition-all cursor-pointer flex flex-col justify-between gap-2" data-card-id="${escapeHtml(item.id)}">
-                        <div class="flex flex-col gap-1.5 min-w-0">
-                            <div class="flex items-center justify-between gap-2">
-                                <div class="flex items-center gap-2 min-w-0">
-                                    ${focusBatchMode ? `<input type="checkbox" class="focus-card-checkbox w-4 h-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500 shrink-0" data-card-id="${escapeHtml(item.id)}" ${isSelected ? 'checked' : ''}>` : ''}
-                                    ${statusBadge}
-                                </div>
-                                <span class="text-[10px] font-mono text-slate-400 shrink-0">${escapeHtml(item.id.slice(0, 8))}</span>
-                            </div>
-                            <h4 class="text-sm font-bold text-slate-800 leading-snug line-clamp-2 break-words">${displayName}</h4>
-                            ${textWithoutUrl && textWithoutUrl.trim() !== displayName ? `<p class="text-xs text-slate-500 line-clamp-2 break-words">${escapeHtml(textWithoutUrl.trim())}</p>` : ''}
-                            ${previewHTML}
-                            ${tagHtml ? `<div class="flex flex-wrap gap-1 pt-0.5">${tagHtml}</div>` : ''}
-                        </div>
-                    </article>
-                `;
-            }).join('');
-
-            gridEl.querySelectorAll('.focus-card-item').forEach(el => {
-                el.addEventListener('click', (e) => {
-                    if (isInteractiveCardTarget(e.target) && !e.target.classList.contains('focus-card-checkbox')) return;
-                    const cardId = el.getAttribute('data-card-id');
-                    if (focusBatchMode) {
-                        if (focusSelectedCardIds.has(cardId)) focusSelectedCardIds.delete(cardId);
-                        else focusSelectedCardIds.add(cardId);
-                        renderCategoryFocusView();
-                        return;
-                    }
-                    const item = findCardInCurrentState(cardId, activeFocusCategoryId);
-                    if (item) openEditor(item.id, item.text, activeFocusCategoryId);
-                });
-            });
-
-            const selectAllCb = document.getElementById('focus-select-all-checkbox');
-            if (selectAllCb) {
-                selectAllCb.checked = visibleCards.length > 0 && visibleCards.every(c => focusSelectedCardIds.has(c.id));
-            }
-            updateFocusBatchActionButtons();
-        }
-
-        function setupFocusViewEvents() {
-            const section = document.getElementById('category-focus-section');
-            if (!section || section.dataset.bound === 'true') return;
-            section.dataset.bound = 'true';
-
-            document.getElementById('focus-view-exit-btn')?.addEventListener('click', closeCategoryFocusView);
-            document.getElementById('focus-batch-toggle-btn')?.addEventListener('click', () => {
-                focusBatchMode = !focusBatchMode;
-                if (!focusBatchMode) focusSelectedCardIds.clear();
-                renderCategoryFocusView();
-            });
-            document.getElementById('focus-search-input')?.addEventListener('input', (e) => {
-                focusSearchQuery = e.target.value || '';
-                renderCategoryFocusView();
-            });
-            document.getElementById('focus-select-all-checkbox')?.addEventListener('change', (e) => {
-                const visibleCards = getFocusFilteredItems().slice(0, 120);
-                if (e.target.checked) visibleCards.forEach(c => focusSelectedCardIds.add(c.id));
-                else visibleCards.forEach(c => focusSelectedCardIds.delete(c.id));
-                renderCategoryFocusView();
-            });
-            document.getElementById('focus-batch-move-select')?.addEventListener('change', updateFocusBatchActionButtons);
-            document.getElementById('focus-batch-tag-select')?.addEventListener('change', updateFocusBatchActionButtons);
-
-            // 批次搬移
-            document.getElementById('focus-batch-move-btn')?.addEventListener('click', async () => {
-                const targetCol = document.getElementById('focus-batch-move-select')?.value;
-                const ids = [...focusSelectedCardIds];
-                if (!targetCol || ids.length === 0 || !activeFocusCategoryId) return;
-                const sourceCol = activeFocusCategoryId;
-                const btn = document.getElementById('focus-batch-move-btn');
-                btn.disabled = true;
-                try {
-                    for (const id of ids) {
-                        const item = findCardInCurrentState(id, sourceCol);
-                        if (!item) continue;
-                        if (!currentUser || !db) {
-                            await LocalDb.moveCard(sourceCol, targetCol, id);
-                        } else {
-                            await moveCardWithSubcollections(currentUser.uid, sourceCol, targetCol, id, buildCardMoveData(item));
-                        }
-                    }
-                    if (!currentUser || !db) {
-                        await refreshLocalCollection(sourceCol);
-                        await refreshLocalCollection(targetCol);
-                    }
-                    focusSelectedCardIds.clear();
-                    showToast(`已批次搬移 ${ids.length} 張卡片至「${getCollectionName(targetCol)}」`, 'fas fa-folder-open');
-                    renderCategoryFocusView();
-                } catch (err) {
-                    console.error('批次搬移失敗：', err);
-                    showToast(`批次搬移失敗：${err.message}`, 'fas fa-exclamation-triangle');
-                } finally {
-                    updateFocusBatchActionButtons();
-                }
-            });
-
-            // 批次加 Tag
-            document.getElementById('focus-batch-tag-btn')?.addEventListener('click', async () => {
-                const tagId = document.getElementById('focus-batch-tag-select')?.value;
-                const ids = [...focusSelectedCardIds];
-                if (!tagId || ids.length === 0 || !activeFocusCategoryId) return;
-                const sourceCol = activeFocusCategoryId;
-                const btn = document.getElementById('focus-batch-tag-btn');
-                btn.disabled = true;
-                try {
-                    for (const id of ids) {
-                        const item = findCardInCurrentState(id, sourceCol);
-                        if (!item) continue;
-                        const nextTagIds = [...new Set([...(Array.isArray(item.tagIds) ? item.tagIds : []), tagId])];
-                        if (!currentUser || !db) {
-                            await LocalDb.updateCard(sourceCol, id, { tagIds: nextTagIds });
-                        } else {
-                            await updateDoc(doc(db, 'artifacts', appId, 'users', currentUser.uid, sourceCol, id), { tagIds: nextTagIds });
-                        }
-                    }
-                    if (!currentUser || !db) await refreshLocalCollection(sourceCol);
-                    focusSelectedCardIds.clear();
-                    showToast(`已為 ${ids.length} 張卡片加上 Tag`, 'fas fa-tags');
-                    renderCategoryFocusView();
-                } catch (err) {
-                    console.error('批次加 Tag 失敗：', err);
-                    showToast(`批次加 Tag 失敗：${err.message}`, 'fas fa-exclamation-triangle');
-                } finally {
-                    updateFocusBatchActionButtons();
-                }
-            });
-
-            // 批次刪除
-            document.getElementById('focus-batch-delete-btn')?.addEventListener('click', async () => {
-                const ids = [...focusSelectedCardIds];
-                if (ids.length === 0 || !activeFocusCategoryId) return;
-                if (!confirm(`確定要刪除已選取的 ${ids.length} 張卡片嗎？此操作無法還原。`)) return;
-                const sourceCol = activeFocusCategoryId;
-                const btn = document.getElementById('focus-batch-delete-btn');
-                btn.disabled = true;
-                try {
-                    for (const id of ids) {
-                        if (!currentUser || !db) {
-                            await LocalDb.deleteCard(sourceCol, id);
-                            await LocalDb.deleteNote(id);
-                        } else {
-                            await deleteDoc(doc(db, 'artifacts', appId, 'users', currentUser.uid, sourceCol, id));
-                        }
-                    }
-                    if (!currentUser || !db) await refreshLocalCollection(sourceCol);
-                    focusSelectedCardIds.clear();
-                    showToast(`已批次刪除 ${ids.length} 張卡片`, 'fas fa-trash-alt');
-                    renderCategoryFocusView();
-                } catch (err) {
-                    console.error('批次刪除失敗：', err);
-                    showToast(`批次刪除失敗：${err.message}`, 'fas fa-exclamation-triangle');
-                } finally {
-                    updateFocusBatchActionButtons();
-                }
-            });
+            return focusController.renderCategoryFocusView();
         }
 
         function renderMainGrid(categories) {
@@ -6745,36 +6067,42 @@ ${JSON.stringify(inboxData, null, 2)}`;
         let activeEditorCardId = null;
         let activeEditorCollection = null;
 
-        let currentEditorLoadId = 0;
-        let editorInstance = null;
-        let mdShortcutsCleanup = null;
-        let pendingEditorTitle = null;
+        const editorController = createEditorController({
+            getState: () => ({ activeEditorCardId, activeEditorCollection, currentUser, db }),
+            setActiveEditor: (cardId, col) => {
+                activeEditorCardId = cardId;
+                activeEditorCollection = col;
+            },
+            escapeHtml,
+            findCardInCurrentState,
+            showToast: (...args) => showToast(...args),
+            LocalDb,
+            refreshLocalCollection,
+            loadFirestoreNote: async (collectionName, itemId) => {
+                const noteRef = doc(db, 'artifacts', appId, 'users', currentUser.uid, collectionName, itemId, 'details', 'note');
+                const noteSnap = await getDoc(noteRef);
+                return noteSnap.exists() ? noteSnap.data().data : null;
+            },
+            saveFirestoreNoteAndIndex: async (collectionName, cardId, outputData, cardIndexPatch) => {
+                const noteRef = doc(db, 'artifacts', appId, 'users', currentUser.uid, collectionName, cardId, 'details', 'note');
+                const cardRef = doc(db, 'artifacts', appId, 'users', currentUser.uid, collectionName, cardId);
+                await Promise.all([
+                    setDoc(noteRef, { data: outputData, updatedAt: Date.now() }, { merge: true }),
+                    updateDoc(cardRef, cardIndexPatch).catch(() => {})
+                ]);
+            },
+            updateFirestoreCardTitle: async (collectionName, cardId, title) => {
+                const cardRef = doc(db, 'artifacts', appId, 'users', currentUser.uid, collectionName, cardId);
+                await updateDoc(cardRef, { text: title, cardSearchText: title.toLocaleLowerCase('zh-Hant') });
+            }
+        });
 
         async function openEditor(itemId, itemText, collectionName, { fromHistory = false } = {}) {
-            const loadId = ++currentEditorLoadId;
             const modal = document.getElementById('editor-modal');
             const backdrop = document.getElementById('editor-backdrop');
             const container = document.getElementById('editor-container');
             const titleInput = document.getElementById('editor-title');
-            
-            // Force save if pending
-            if (editorSaveTimeout) {
-                await flushPendingEditorChanges();
-            }
-            
-            if (editorInstance) {
-                try {
-                    editorInstance.destroy();
-                } catch (e) {
-                    console.log('Error destroying editor:', e);
-                }
-                editorInstance = null;
-            }
-            
-            activeEditorCardId = itemId;
-            activeEditorCollection = collectionName;
-            
-            // Set UI
+
             titleInput.innerText = itemText;
             modal.classList.remove('hidden');
             keyLayers.push({
@@ -6785,331 +6113,18 @@ ${JSON.stringify(inboxData, null, 2)}`;
                         e.preventDefault();
                         closeEditor();
                     }
-                    // no 'mod+a' entry: passthrough -> EditorJS native two-stage select (spec §3)
                 }
             });
             if (!fromHistory) {
                 const editorUrl = `${window.location.pathname}?editor=${encodeURIComponent(itemId)}&col=${encodeURIComponent(collectionName)}`;
                 history.pushState({ overlay: 'editor', itemId, collectionName }, '', editorUrl);
             }
-            // Force reflow
             void modal.offsetWidth;
             document.body.classList.add('editor-open');
             backdrop.classList.add('opacity-100');
             container.classList.add('scale-100', 'opacity-100');
 
-            document.getElementById('editorjs-container').innerHTML = '<div class="flex justify-center items-center h-full min-h-[50vh]"><div class="loader w-10 h-10 border-4 border-slate-200 border-t-indigo-600 rounded-full animate-spin"></div></div>';
-
-            // Fetch existing note from Firestore or LocalDb
-            let noteData = null;
-            if (currentUser && db) {
-                try {
-                    const noteRef = doc(db, 'artifacts', appId, 'users', currentUser.uid, collectionName, itemId, 'details', 'note');
-                    const noteSnap = await getDoc(noteRef);
-                    if (noteSnap.exists()) {
-                        noteData = noteSnap.data().data;
-                    }
-                } catch (err) {
-                    console.error("Failed to load note details:", err);
-                }
-            } else {
-                try {
-                    const localNote = await LocalDb.getNote(itemId);
-                    if (localNote) {
-                        noteData = localNote.blocks ? localNote : (localNote.data || null);
-                    }
-                } catch (err) {
-                    console.error("Failed to load local note details:", err);
-                }
-            }
-            if (loadId !== currentEditorLoadId) return; // Abort if user clicked another card
-            
-            document.getElementById('editorjs-container').innerHTML = '';
-            try {
-                await ensureEditorJsLoaded();
-            } catch (err) {
-                console.error('Failed to lazy-load Editor.js:', err);
-                document.getElementById('editorjs-container').innerHTML = `<div class="rounded-xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-700">編輯器載入失敗（離線或 CDN 異常）：${escapeHtml(err?.message || '未知錯誤')}</div>`;
-                return;
-            }
-            if (loadId !== currentEditorLoadId) return;
-            setupEditorQuickImportEvents();
-            document.getElementById('editor-quick-import-panel')?.classList.add('hidden');
-            const quickImportTextarea = document.getElementById('editor-quick-import-textarea');
-            if (quickImportTextarea) quickImportTextarea.value = '';
-            initEditor(noteData, handleEditorChange);
-        }
-
-        function setupEditorQuickImportEvents() {
-            const panel = document.getElementById('editor-quick-import-panel');
-            if (!panel || panel.dataset.bound === 'true') return;
-            panel.dataset.bound = 'true';
-
-            const textarea = document.getElementById('editor-quick-import-textarea');
-            const replaceStubCb = document.getElementById('editor-quick-import-replace-stub');
-            const directBtn = document.getElementById('editor-quick-import-direct-btn');
-            const aiBtn = document.getElementById('editor-quick-import-ai-btn');
-
-            document.getElementById('editor-quick-import-btn')?.addEventListener('click', () => {
-                panel.classList.toggle('hidden');
-                if (!panel.classList.contains('hidden')) textarea?.focus();
-            });
-            document.getElementById('editor-quick-import-close-btn')?.addEventListener('click', () => {
-                panel.classList.add('hidden');
-            });
-
-            const applyImportedBlocks = async (newBlocks, summaryIndexText = '') => {
-                if (!activeEditorCardId || !activeEditorCollection || !editorInstance) return;
-                const existingData = await editorInstance.save().catch(() => ({ blocks: [] }));
-                const currentCard = findCardInCurrentState(activeEditorCardId, activeEditorCollection);
-                const shouldReplace = Boolean(replaceStubCb?.checked) && getCardResearchStatus(currentCard) === 'stub';
-                const merged = mergeBlocksIntoEditorData(existingData, newBlocks, { replaceStub: shouldReplace });
-
-                initEditor(merged, handleEditorChange);
-                await saveEditorContent(merged, { overrideResearchSearchText: shouldReplace ? summaryIndexText : '' });
-                panel.classList.add('hidden');
-                if (textarea) textarea.value = '';
-                showToast('已寫入筆記並同步更新搜尋索引', 'fas fa-check-circle');
-            };
-
-            directBtn?.addEventListener('click', async () => {
-                const raw = textarea?.value?.trim() || '';
-                if (!raw) {
-                    showToast('請先貼上貼文或文章內容', 'fas fa-info-circle');
-                    return;
-                }
-                directBtn.disabled = true;
-                try {
-                    const blocks = buildBlocksFromPastedText(raw, { title: '手動補充貼文筆記' });
-                    await applyImportedBlocks(blocks, extractNoteSearchText({ blocks }));
-                } finally {
-                    directBtn.disabled = false;
-                }
-            });
-
-            aiBtn?.addEventListener('click', async () => {
-                const raw = textarea?.value?.trim() || '';
-                if (!raw) {
-                    showToast('請先貼上貼文或文章內容', 'fas fa-info-circle');
-                    return;
-                }
-                const apiKey = localStorage.getItem('geminiApiKey');
-                if (!apiKey) {
-                    showToast('尚未設定 Gemini API Key，已改為直接分段寫入', 'fas fa-info-circle');
-                    directBtn?.click();
-                    return;
-                }
-                const targetModel = localStorage.getItem('geminiModel') || 'gemini-2.5-flash';
-                const originalLabel = aiBtn.textContent;
-                aiBtn.disabled = true;
-                aiBtn.textContent = 'AI 整理中...';
-                try {
-                    const prompt = `請將以下貼文內容整理為繁體中文精簡筆記（禁止使用任何 emoji），嚴格以 JSON 回傳 {"title": "一句簡短標題", "tldr": "兩句內總結", "points": ["重點1", "重點2", "重點3"]}：\n\n${raw.slice(0, 6000)}`;
-                    const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${targetModel}:generateContent?key=${apiKey}`, {
-                        method: 'POST',
-                        headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify({
-                            contents: [{ parts: [{ text: prompt }] }],
-                            generationConfig: { responseMimeType: 'application/json' }
-                        })
-                    });
-                    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-                    const data = await res.json();
-                    const partText = data?.candidates?.[0]?.content?.parts?.[0]?.text || '';
-                    const parsed = JSON.parse(partText);
-                    const blocks = [
-                        { type: 'header', data: { text: escapeHtml(parsed.title || 'AI 整理筆記'), level: 3 } },
-                        ...(parsed.tldr ? [{ type: 'paragraph', data: { text: `<b>TL;DR：</b>${escapeHtml(parsed.tldr)}` } }] : []),
-                        ...(Array.isArray(parsed.points) && parsed.points.length > 0
-                            ? [{ type: 'list', data: { style: 'unordered', items: parsed.points.map(p => escapeHtml(String(p))) } }]
-                            : [])
-                    ];
-                    await applyImportedBlocks(blocks, extractNoteSearchText({ blocks }));
-                } catch (err) {
-                    console.error('AI 整理貼文失敗：', err);
-                    showToast('AI 整理失敗，已改為直接分段寫入', 'fas fa-exclamation-triangle');
-                    const blocks = buildBlocksFromPastedText(raw, { title: '手動補充貼文筆記' });
-                    await applyImportedBlocks(blocks, extractNoteSearchText({ blocks }));
-                } finally {
-                    aiBtn.disabled = false;
-                    aiBtn.textContent = originalLabel;
-                }
-            });
-        }
-
-        let editorSaveTimeout = null;
-        
-        function showSaveStatus(text, iconClass) {
-            const status = document.getElementById('editor-save-status');
-            status.innerHTML = `<i class="${iconClass} mr-1"></i>${text}`;
-            status.classList.remove('opacity-0');
-            setTimeout(() => status.classList.add('opacity-0'), 2000);
-        }
-
-        async function saveEditorContent(explicitOutputData = null, { overrideResearchSearchText = '' } = {}) {
-            if (!activeEditorCardId || (!editorInstance && !explicitOutputData)) return;
-            const cardId = activeEditorCardId;
-            const collectionName = activeEditorCollection;
-            const currentEditor = editorInstance;
-            
-            try {
-                const outputData = explicitOutputData || await currentEditor.save();
-                const noteSearchText = extractNoteSearchText(outputData);
-                const cardIndexPatch = {
-                    noteSearchText,
-                    hasNote: Boolean(noteSearchText)
-                };
-                if (overrideResearchSearchText) {
-                    cardIndexPatch.researchSearchText = overrideResearchSearchText;
-                }
-
-                // 同步更新記憶體中的卡片索引，讓全局搜尋與聚焦視圖即時生效
-                const cachedItem = findCardInCurrentState(cardId, collectionName);
-                if (cachedItem) {
-                    cachedItem.noteSearchText = noteSearchText;
-                    cachedItem.hasNote = cardIndexPatch.hasNote;
-                    if (overrideResearchSearchText) {
-                        cachedItem.researchSearchText = overrideResearchSearchText;
-                    }
-                }
-
-                if (!currentUser || !db) {
-                    await LocalDb.saveNote(cardId, outputData);
-                    await LocalDb.updateCard(collectionName, cardId, cardIndexPatch).catch(() => {});
-                    showSaveStatus('已儲存至本機', 'fas fa-check-circle text-sky-500');
-                    return;
-                }
-
-                const noteRef = doc(db, 'artifacts', appId, 'users', currentUser.uid, collectionName, cardId, 'details', 'note');
-                const cardRef = doc(db, 'artifacts', appId, 'users', currentUser.uid, collectionName, cardId);
-                
-                // Use setDoc with merge:true in case details/note doesn't exist yet
-                await Promise.all([
-                    setDoc(noteRef, { 
-                        data: outputData,
-                        updatedAt: Date.now()
-                    }, { merge: true }),
-                    updateDoc(cardRef, cardIndexPatch).catch(() => {})
-                ]);
-                
-                showSaveStatus('已儲存', 'fas fa-check-circle text-emerald-500');
-            } catch (err) {
-                console.error("Save failed:", err);
-                showSaveStatus('儲存失敗', 'fas fa-exclamation-circle text-red-500');
-            }
-        }
-
-        async function savePendingEditorTitle() {
-            if (!activeEditorCardId || !activeEditorCollection || !pendingEditorTitle) return;
-            const cardId = activeEditorCardId;
-            const collectionName = activeEditorCollection;
-            const title = pendingEditorTitle;
-            pendingEditorTitle = null;
-
-            try {
-                if (!currentUser || !db) {
-                    await LocalDb.updateCard(collectionName, cardId, {
-                        text: title,
-                        cardSearchText: title.toLocaleLowerCase('zh-Hant')
-                    });
-                    await refreshLocalCollection(collectionName);
-                    return;
-                }
-
-                const cardRef = doc(db, 'artifacts', appId, 'users', currentUser.uid, collectionName, cardId);
-                await updateDoc(cardRef, {
-                    text: title,
-                    cardSearchText: title.toLocaleLowerCase('zh-Hant')
-                });
-            } catch (error) {
-                console.error('Failed to update title:', error);
-                showSaveStatus('標題儲存失敗', 'fas fa-exclamation-circle text-red-500');
-            }
-        }
-
-        async function flushPendingEditorChanges() {
-            if (editorSaveTimeout) {
-                clearTimeout(editorSaveTimeout);
-                editorSaveTimeout = null;
-            }
-            await Promise.all([
-                savePendingEditorTitle(),
-                saveEditorContent()
-            ]);
-        }
-
-        function handleEditorChange() {
-            clearTimeout(editorSaveTimeout);
-            editorSaveTimeout = setTimeout(flushPendingEditorChanges, 1000);
-        }
-
-        function initEditor(initialData = null, onChangeCallback = null) {
-            if (mdShortcutsCleanup) { mdShortcutsCleanup(); mdShortcutsCleanup = null; }
-            if (editorInstance) {
-                try {
-                    editorInstance.destroy();
-                } catch (e) {
-                    console.log('Error destroying editor:', e);
-                }
-                editorInstance = null;
-            }
-
-            const config = {
-                holder: 'editorjs-container',
-                placeholder: '在這裡開始輸入你的想法... (輸入 / 顯示選單)',
-                onChange: () => {
-                    if (onChangeCallback) onChangeCallback();
-                },
-                onReady: () => {
-                    // debounceTimer 預設 200ms:每次觸發都會全文序列化以記錄復原點,打字時吃主執行緒。
-                    // 拉長到 500ms 減少序列化頻率(復原顆粒度稍粗,換取打字順暢)。
-                    new Undo({ editor: editorInstance, config: { debounceTimer: 500 } });
-                },
-                tools: {
-                    header: { class: Header, inlineToolbar: true, config: { placeholder: '輸入標題', levels: [1, 2, 3], defaultLevel: 2 } },
-                    list: { class: EditorjsList, inlineToolbar: true },
-                    checklist: { class: Checklist, inlineToolbar: true },
-                    quote: { class: Quote, inlineToolbar: true },
-                    Marker: { class: Marker, inlineToolbar: true },
-                    inlineCode: { class: InlineCode },
-                    code: { class: CodeTool, config: { placeholder: '輸入程式碼' } },
-                    delimiter: { class: Delimiter }
-                },
-                i18n: {
-                    messages: {
-                        ui: {
-                            'blockTunes': { 'toggler': { 'Click to tune': '點擊調整', 'or drag to move': '或拖曳移動' } },
-                            'inlineToolbar': { 'converter': { 'Convert to': '轉換為' } },
-                            'toolbar': { 'toolbox': { 'Add': '新增區塊' } },
-                            'popover': { 'Filter': '搜尋', 'Nothing found': '找不到項目', 'Convert to': '轉換為' }
-                        },
-                        toolNames: {
-                            'Text': '文字', 'Heading': '標題', 'List': '清單',
-                            'Unordered List': '項目清單', 'Ordered List': '數字清單',
-                            'Checklist': '待辦清單', 'Quote': '引用', 'Code': '程式碼',
-                            'Delimiter': '分隔線', 'Marker': '螢光筆', 'InlineCode': '行內程式碼',
-                            'Bold': '粗體', 'Italic': '斜體', 'Link': '連結'
-                        },
-                        tools: {
-                            'list': { 'Unordered': '項目符號', 'Ordered': '數字編號' },
-                            'quote': { 'Enter a quote': '輸入引用內容', "Quote's author": '輸入來源' },
-                            'header': { 'Heading 1': '標題 1', 'Heading 2': '標題 2', 'Heading 3': '標題 3' }
-                        },
-                        blockTunes: {
-                            'delete': { 'Delete': '刪除', 'Click to delete': '點擊確認刪除' },
-                            'moveUp': { 'Move up': '上移' },
-                            'moveDown': { 'Move down': '下移' }
-                        }
-                    }
-                }
-            };
-            
-            if (initialData && initialData.blocks && initialData.blocks.length > 0) {
-                config.data = initialData;
-            }
-            
-            editorInstance = new EditorJS(config);
-            mdShortcutsCleanup = attachMdShortcuts(() => editorInstance, document.getElementById('editorjs-container'));
+            await editorController.loadAndRenderNote(itemId, collectionName);
         }
 
         function closeEditor({ fromHistory = false } = {}) {
@@ -7117,54 +6132,21 @@ ${JSON.stringify(inboxData, null, 2)}`;
                 history.back();
                 return;
             }
-            currentEditorLoadId += 1;
-            void flushPendingEditorChanges();
+            editorController.teardownOnClose();
             const modal = document.getElementById('editor-modal');
             const backdrop = document.getElementById('editor-backdrop');
             const container = document.getElementById('editor-container');
-            
+
             backdrop.classList.remove('opacity-100');
             container.classList.remove('scale-100', 'opacity-100');
             document.body.classList.remove('editor-open');
             keyLayers.pop('editor');
             setTimeout(() => modal.classList.add('hidden'), 300);
-            activeEditorCardId = null;
-            activeEditorCollection = null;
-            
-            if (mdShortcutsCleanup) { mdShortcutsCleanup(); mdShortcutsCleanup = null; }
-            if (editorInstance) {
-                editorInstance.destroy();
-                editorInstance = null;
-            }
         }
 
         document.getElementById('editor-close-btn').addEventListener('click', () => closeEditor());
         document.getElementById('editor-backdrop').addEventListener('click', () => closeEditor());
-
-        let isSideLayout = localStorage.getItem('editorLayout') === 'side';
-        function updateEditorLayout() {
-            const modal = document.getElementById('editor-modal');
-            const container = document.getElementById('editor-container');
-            if (isSideLayout) {
-                document.body.classList.add('side-layout-active');
-                modal.classList.remove('justify-center', 'items-center');
-                modal.classList.add('justify-end');
-                container.classList.remove('max-w-4xl', 'md:rounded-2xl', 'md:h-[85vh]');
-                container.classList.add('w-[50vw]', 'rounded-none', 'h-full');
-            } else {
-                document.body.classList.remove('side-layout-active');
-                modal.classList.add('justify-center', 'items-center');
-                modal.classList.remove('justify-end');
-                container.classList.add('max-w-4xl', 'md:rounded-2xl', 'md:h-[85vh]');
-                container.classList.remove('w-[50vw]', 'rounded-none', 'h-full');
-            }
-        }
-        document.getElementById('editor-layout-btn').addEventListener('click', () => {
-            isSideLayout = !isSideLayout;
-            localStorage.setItem('editorLayout', isSideLayout ? 'side' : 'center');
-            updateEditorLayout();
-        });
-        updateEditorLayout();
+        editorController.bindTitleAndLayoutControls();
 
         window.addEventListener('popstate', async (event) => {
             const targetOverlay = event.state?.overlay || null;
@@ -7273,17 +6255,10 @@ ${JSON.stringify(inboxData, null, 2)}`;
                 openTimelineBrowser({ fromHistory: true });
             }
         });
-        document.getElementById('editor-title').addEventListener('input', (e) => {
-            clearTimeout(editorSaveTimeout);
-            const newTitle = e.target.innerText.trim();
-            pendingEditorTitle = newTitle || null;
-            if (!newTitle) return; // Prevent empty title
-            editorSaveTimeout = setTimeout(flushPendingEditorChanges, 1000);
-        });
         window.addEventListener('beforeunload', (e) => {
-            if (editorSaveTimeout || researchBackfillQueue.length > 0) {
+            if (editorController.hasPendingSave() || researchBackfillQueue.length > 0) {
                 e.preventDefault();
-                e.returnValue = ''; // Trigger browser warning
+                e.returnValue = '';
             }
         });
 
