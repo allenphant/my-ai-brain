@@ -88,6 +88,14 @@ test('needsResearchBackfill requires one eligible URL and missing tags or resear
         needsResearchBackfill({ text: '文章 https://example.com', tagIds: ['ai'], researchSearchText: '已有內容' }).eligible,
         false
     );
+    assert.deepEqual(
+        needsResearchBackfill({
+            text: '貼文 https://www.threads.com/share/ABC/',
+            tagIds: ['ai'],
+            researchSearchText: 'Threads 由 Tier 1 / yt-dlp 自動解析來源：Threads'
+        }),
+        { eligible: true, reasons: ['僅有佔位筆記'] }
+    );
     assert.equal(needsResearchBackfill({ text: '沒有網址', tagIds: [] }).eligible, false);
 });
 

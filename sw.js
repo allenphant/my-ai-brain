@@ -1,9 +1,24 @@
-const CACHE_NAME = 'ai-brain-v11';
+const CACHE_NAME = 'ai-brain-v12';
 const ASSETS = [
   './',
   './index.html',
+  './app.js',
   './manifest.json',
-  './brain-icon.jpg'
+  './brain-icon.jpg',
+  './card-hygiene.mjs',
+  './card-search.mjs',
+  './tag-filter.mjs',
+  './timeline-browser.mjs',
+  './timeline-analytics.mjs',
+  './daily-sparks.mjs',
+  './web-research.mjs',
+  './js/note-indexer.mjs',
+  './js/focus-view.mjs',
+  './js/editor-loader.mjs',
+  './js/local-db.mjs',
+  './js/storage-controller.mjs',
+  './js/keyboard-layers.js',
+  './js/md-shortcuts.js'
 ];
 
 self.addEventListener('install', event => {

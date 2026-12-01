@@ -1,4 +1,5 @@
 import { canUseWebResearch } from './web-research.mjs';
+import { isStubResearchText } from './card-hygiene.mjs';
 
 function normalizeTagIds(value) {
     return [...new Set((Array.isArray(value) ? value : [])
@@ -60,7 +61,12 @@ export function needsResearchBackfill(item) {
     }
     const reasons = [];
     if (normalizeTagIds(item?.tagIds).length === 0) reasons.push('無 Tag');
-    if (!String(item?.researchSearchText || '').trim()) reasons.push('尚未研讀');
+    const researchText = String(item?.researchSearchText || '').trim();
+    if (!researchText) {
+        reasons.push('尚未研讀');
+    } else if (isStubResearchText(researchText)) {
+        reasons.push('僅有佔位筆記');
+    }
     return { eligible: reasons.length > 0, reasons };
 }
 

@@ -30,16 +30,18 @@ function searchItem(item, terms, tagNamesById) {
     const id = normalizeSearchValue(item?.id);
     const title = normalizeSearchValue(item?.cardSearchText || item?.text);
     const research = normalizeSearchValue(item?.researchSearchText);
+    const note = normalizeSearchValue(item?.noteSearchText);
     const tagNames = (Array.isArray(item?.tagIds) ? item.tagIds : [])
         .map(id => tagNamesById.get(String(id)) || '')
         .filter(Boolean);
     const tags = normalizeSearchValue(tagNames.join(' '));
-    const combined = `${id} ${title} ${research} ${tags}`;
+    const combined = `${id} ${title} ${research} ${note} ${tags}`;
     if (!terms.every(term => combined.includes(term))) return null;
 
     const matchTypes = [];
     if (id && terms.some(term => id.includes(term))) matchTypes.push('id');
     if (terms.some(term => title.includes(term))) matchTypes.push('title');
+    if (terms.some(term => note.includes(term))) matchTypes.push('note');
     if (terms.some(term => research.includes(term))) matchTypes.push('research');
     if (terms.some(term => tags.includes(term))) matchTypes.push('tag');
     const score = terms.reduce((total, term) => (
@@ -47,15 +49,21 @@ function searchItem(item, terms, tagNamesById) {
         + (id === term ? 20 : id.startsWith(term) ? 12 : id.includes(term) ? 8 : 0)
         + (title.startsWith(term) ? 8 : title.includes(term) ? 5 : 0)
         + (tags.includes(term) ? 3 : 0)
+        + (note.includes(term) ? 3 : 0)
         + (research.includes(term) ? 2 : 0)
     ), 0);
+
+    let searchSnippet = '';
+    if (note && matchTypes.includes('note')) {
+        searchSnippet = buildSnippet(item.noteSearchText, terms);
+    } else if (research && matchTypes.includes('research')) {
+        searchSnippet = buildSnippet(item.researchSearchText, terms);
+    }
 
     return {
         ...item,
         searchMatchTypes: matchTypes,
-        searchSnippet: research && matchTypes.includes('research')
-            ? buildSnippet(item.researchSearchText, terms)
-            : '',
+        searchSnippet,
         searchScore: score
     };
 }

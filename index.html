@@ -10,17 +10,7 @@
     <script src="https://cdn.tailwindcss.com"></script>
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
     <script src="https://cdn.jsdelivr.net/npm/sortablejs@1.15.0/Sortable.min.js"></script>
-    <!-- EditorJS pinned 2026-07-11 — bump versions deliberately, never @latest -->
-    <script src="https://cdn.jsdelivr.net/npm/@editorjs/editorjs@2.31.6"></script>
-    <script src="https://cdn.jsdelivr.net/npm/@editorjs/header@2.8.9"></script>
-    <script src="https://cdn.jsdelivr.net/npm/@editorjs/list@2.0.9"></script>
-    <script src="https://cdn.jsdelivr.net/npm/@editorjs/checklist@1.6.0"></script>
-    <script src="https://cdn.jsdelivr.net/npm/@editorjs/quote@2.7.6"></script>
-    <script src="https://cdn.jsdelivr.net/npm/@editorjs/marker@1.4.0"></script>
-    <script src="https://cdn.jsdelivr.net/npm/@editorjs/inline-code@1.5.2"></script>
-    <script src="https://cdn.jsdelivr.net/npm/@editorjs/code@2.9.4"></script>
-    <script src="https://cdn.jsdelivr.net/npm/@editorjs/delimiter@1.4.2"></script>
-    <script src="https://cdn.jsdelivr.net/npm/editorjs-undo@2.0.28"></script>
+    <!-- EditorJS 與外掛已改由 js/editor-loader.mjs 在首次開啟編輯器時延遲載入（Lazy Load） -->
     <script src="https://bernardo-castilho.github.io/DragDropTouch/DragDropTouch.js"></script>
     <script>
         tailwind.config = {
@@ -114,6 +104,20 @@
         #editorjs-container h2 { font-size: 1.5rem; font-weight: 700; line-height: 1.35; }
         #editorjs-container h3 { font-size: 1.25rem; font-weight: 600; line-height: 1.4; }
 
+        /* 卡片操作列改以游標懸停特徵偵測（非螢幕寬度），確保平板與觸控裝置常駐可點 */
+        .card-action-bar {
+            opacity: 1;
+            transition: opacity 0.15s ease;
+        }
+        @media (hover: hover) and (pointer: fine) {
+            .card-action-bar {
+                opacity: 0;
+            }
+            .group:hover .card-action-bar,
+            .group:focus-within .card-action-bar {
+                opacity: 1;
+            }
+        }
         /* Mobile Sidebar Drawer */
         @media (max-width: 767px) {
             #sidebar {
@@ -225,34 +229,50 @@
                 </div>
             </div>
             
-            <div class="flex items-center gap-3 bg-white px-4 py-2 rounded-xl border border-slate-200 shadow-sm w-full md:w-auto justify-between md:justify-end">
-                <button id="global-search-btn" type="button" class="min-h-9 shrink-0 rounded-lg bg-slate-100 px-3 text-xs font-bold text-slate-700 transition-colors hover:bg-slate-200 focus:outline-none focus:ring-2 focus:ring-indigo-300" aria-haspopup="dialog" aria-controls="global-search-modal">
-                    <i class="fas fa-search mr-1"></i><span class="hidden sm:inline">搜尋</span>
+            <div class="flex flex-wrap items-center gap-2 bg-white px-3 py-2 rounded-xl border border-slate-200 shadow-sm w-full md:w-auto justify-between md:justify-end">
+                <button id="global-search-btn" type="button" class="min-h-9 shrink-0 inline-flex items-center gap-1.5 rounded-lg bg-slate-100 px-3 text-xs font-bold text-slate-700 transition-colors hover:bg-slate-200 focus:outline-none focus:ring-2 focus:ring-indigo-300" aria-haspopup="dialog" aria-controls="global-search-modal" title="全域搜尋 (Ctrl+K)">
+                    <svg class="h-3.5 w-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                        <circle cx="11" cy="11" r="8"></circle>
+                        <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+                    </svg>
+                    <span class="hidden sm:inline">搜尋</span>
+                    <kbd class="hidden lg:inline-block rounded border border-slate-300 bg-white px-1 py-0.2 text-[10px] font-mono text-slate-400">Ctrl+K</kbd>
                 </button>
-                <button id="tag-browser-btn" type="button" class="min-h-9 shrink-0 rounded-lg bg-indigo-50 px-3 text-xs font-bold text-indigo-700 transition-colors hover:bg-indigo-100 focus:outline-none focus:ring-2 focus:ring-indigo-300" aria-haspopup="dialog" aria-controls="tag-browser-modal">
-                    <i class="fas fa-tags mr-1"></i><span class="hidden sm:inline">Tag 瀏覽</span>
+                <button id="tag-browser-btn" type="button" class="min-h-9 shrink-0 inline-flex items-center gap-1 rounded-lg bg-indigo-50 px-2.5 text-xs font-bold text-indigo-700 transition-colors hover:bg-indigo-100 focus:outline-none focus:ring-2 focus:ring-indigo-300" aria-haspopup="dialog" aria-controls="tag-browser-modal" title="Tag 瀏覽與補研讀">
+                    <svg class="h-3.5 w-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                        <path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z"></path>
+                        <line x1="7" y1="7" x2="7.01" y2="7"></line>
+                    </svg>
+                    <span class="hidden sm:inline">Tag</span>
                 </button>
-                <button id="timeline-browser-btn" type="button" class="min-h-9 shrink-0 rounded-lg bg-amber-50 px-3 text-xs font-bold text-amber-700 transition-colors hover:bg-amber-100 focus:outline-none focus:ring-2 focus:ring-amber-300" aria-haspopup="dialog" aria-controls="timeline-browser-modal" title="依加入時間檢視所有卡片">
-                    <svg class="mr-1 inline-block h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <button id="timeline-browser-btn" type="button" class="min-h-9 shrink-0 inline-flex items-center gap-1 rounded-lg bg-amber-50 px-2.5 text-xs font-bold text-amber-700 transition-colors hover:bg-amber-100 focus:outline-none focus:ring-2 focus:ring-amber-300" aria-haspopup="dialog" aria-controls="timeline-browser-modal" title="依加入時間檢視所有卡片">
+                    <svg class="h-3.5 w-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                         <circle cx="12" cy="12" r="10"></circle>
                         <polyline points="12 6 12 12 16 14"></polyline>
-                    </svg><span class="hidden sm:inline">時間軸</span>
+                    </svg>
+                    <span class="hidden sm:inline">時間軸</span>
                 </button>
-                <button id="knowledge-graph-btn" type="button" class="min-h-9 shrink-0 rounded-lg bg-sky-50 px-3 text-xs font-bold text-sky-700 transition-colors hover:bg-sky-100 focus:outline-none focus:ring-2 focus:ring-sky-300" aria-haspopup="dialog" aria-controls="knowledge-graph-modal">
-                    <svg class="mr-1 inline-block h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <button id="knowledge-graph-btn" type="button" class="min-h-9 shrink-0 inline-flex items-center gap-1 rounded-lg bg-sky-50 px-2.5 text-xs font-bold text-sky-700 transition-colors hover:bg-sky-100 focus:outline-none focus:ring-2 focus:ring-sky-300" aria-haspopup="dialog" aria-controls="knowledge-graph-modal" title="開啟知識圖譜">
+                    <svg class="h-3.5 w-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                         <circle cx="18" cy="5" r="3"></circle>
                         <circle cx="6" cy="12" r="3"></circle>
                         <circle cx="18" cy="19" r="3"></circle>
                         <line x1="8.59" y1="13.51" x2="15.42" y2="17.49"></line>
                         <line x1="15.41" y1="6.51" x2="8.59" y2="10.49"></line>
-                    </svg><span class="hidden sm:inline">知識圖譜</span>
+                    </svg>
+                    <span class="hidden sm:inline">圖譜</span>
                 </button>
-                <button id="help-center-btn" type="button" class="min-h-9 shrink-0 rounded-lg bg-emerald-50 px-3 text-xs font-bold text-emerald-700 transition-colors hover:bg-emerald-100 focus:outline-none focus:ring-2 focus:ring-emerald-300" aria-haspopup="dialog" aria-controls="help-center-modal">
-                    <i class="fas fa-circle-question mr-1"></i><span class="hidden sm:inline">使用說明</span>
+                <button id="help-center-btn" type="button" class="min-h-9 shrink-0 inline-flex items-center gap-1 rounded-lg bg-emerald-50 px-2.5 text-xs font-bold text-emerald-700 transition-colors hover:bg-emerald-100 focus:outline-none focus:ring-2 focus:ring-emerald-300" aria-haspopup="dialog" aria-controls="help-center-modal" title="使用說明">
+                    <svg class="h-3.5 w-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                        <circle cx="12" cy="12" r="10"></circle>
+                        <path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"></path>
+                        <line x1="12" y1="17" x2="12.01" y2="17"></line>
+                    </svg>
+                    <span class="hidden lg:inline">說明</span>
                 </button>
-                <div class="flex items-center gap-2">
+                <div class="flex items-center gap-2 pl-1 border-l border-slate-200">
                     <span id="auth-status" class="w-2.5 h-2.5 rounded-full bg-amber-500 shadow-inner shrink-0"></span>
-                    <span id="auth-text" class="text-slate-600 text-sm font-medium truncate max-w-[150px]">等待登入...</span>
+                    <span id="auth-text" class="text-slate-600 text-xs font-medium truncate max-w-[120px]">等待登入...</span>
                 </div>
                 <button id="login-btn" class="bg-indigo-50 text-indigo-600 px-3 py-1.5 rounded-lg text-xs font-bold hover:bg-indigo-100 transition-colors hidden shrink-0"><i class="fab fa-google text-red-500 mr-1"></i>登入</button>
                 <button id="logout-btn" class="bg-slate-100 text-slate-500 px-3 py-1.5 rounded-lg text-xs font-bold hover:bg-slate-200 transition-colors hidden shrink-0">登出</button>
@@ -362,6 +382,73 @@
                 <li class="bg-white/80 p-4 rounded-xl border border-indigo-100 text-slate-500 text-sm text-center ignore-drag backdrop-blur-sm">載入中...</li>
             </ul>
         </div>
+
+        <!-- 分類聚焦全寬視圖（Focus View + 篩選 + 批次整理） -->
+        <section id="category-focus-section" class="hidden mb-8 rounded-2xl border border-slate-200 bg-white p-4 md:p-6 shadow-sm" aria-labelledby="focus-view-title">
+            <div class="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-slate-100">
+                <div class="flex items-center gap-2.5 min-w-0">
+                    <button id="focus-view-exit-btn" type="button" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-bold text-slate-700 transition-colors shrink-0">
+                        <svg class="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                            <line x1="19" y1="12" x2="5" y2="12"></line>
+                            <polyline points="12 19 5 12 12 5"></polyline>
+                        </svg>
+                        <span>返回看板</span>
+                    </button>
+                    <h2 id="focus-view-title" class="text-lg font-bold text-slate-800 truncate">分類聚焦</h2>
+                    <span id="focus-view-count" class="bg-indigo-100 text-indigo-800 text-xs px-2.5 py-0.5 rounded-full font-bold shrink-0">0</span>
+                </div>
+                <div class="flex items-center gap-2">
+                    <button id="focus-batch-toggle-btn" type="button" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-indigo-50 hover:border-indigo-200 text-xs font-bold text-slate-700 transition-colors">
+                        <svg class="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                            <polyline points="9 11 12 14 22 4"></polyline>
+                            <path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"></path>
+                        </svg>
+                        <span id="focus-batch-toggle-label">多選整理</span>
+                    </button>
+                </div>
+            </div>
+
+            <!-- 篩選列：狀態 + 來源網域 + 關鍵字 -->
+            <div class="mt-4 flex flex-col gap-3">
+                <div class="flex flex-wrap items-center gap-2" id="focus-status-filters"></div>
+                <div class="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2">
+                    <div class="flex flex-wrap items-center gap-1.5" id="focus-domain-filters"></div>
+                    <div class="relative w-full sm:w-64 shrink-0">
+                        <input id="focus-search-input" type="search" placeholder="在此分類內即時過濾..." class="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs text-slate-700 focus:bg-white focus:border-indigo-300 focus:outline-none focus:ring-2 focus:ring-indigo-100">
+                    </div>
+                </div>
+            </div>
+
+            <!-- 批次操作列（多選模式下顯示） -->
+            <div id="focus-batch-bar" class="hidden mt-4 p-3 rounded-xl border border-indigo-200 bg-indigo-50/70 flex flex-wrap items-center justify-between gap-3">
+                <div class="flex items-center gap-2.5 text-xs font-bold text-indigo-800">
+                    <label class="inline-flex items-center gap-1.5 cursor-pointer select-none">
+                        <input id="focus-select-all-checkbox" type="checkbox" class="w-4 h-4 rounded border-indigo-300 text-indigo-600 focus:ring-indigo-500">
+                        <span>全選目前篩選結果</span>
+                    </label>
+                    <span class="text-indigo-600">已選 <span id="focus-selected-count">0</span> 張</span>
+                </div>
+                <div class="flex flex-wrap items-center gap-2">
+                    <select id="focus-batch-move-select" class="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 focus:outline-none">
+                        <option value="">搬移至分類...</option>
+                    </select>
+                    <button id="focus-batch-move-btn" type="button" class="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold transition-colors disabled:opacity-40" disabled>套用搬移</button>
+
+                    <select id="focus-batch-tag-select" class="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 focus:outline-none">
+                        <option value="">加上 Tag...</option>
+                    </select>
+                    <button id="focus-batch-tag-btn" type="button" class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-900 text-white text-xs font-bold transition-colors disabled:opacity-40" disabled>加上 Tag</button>
+
+                    <button id="focus-batch-delete-btn" type="button" class="px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold transition-colors disabled:opacity-40" disabled>批次刪除</button>
+                </div>
+            </div>
+
+            <!-- 聚焦卡片牆 -->
+            <div id="focus-view-grid" class="mt-5 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3.5"></div>
+            <div id="focus-view-empty" class="hidden mt-5 rounded-xl border border-dashed border-slate-300 bg-slate-50 px-6 py-12 text-center text-sm text-slate-400">
+                目前篩選條件下沒有符合的卡片。
+            </div>
+        </section>
 
         <!-- 網格佈局區：動態分類 -->
         <div id="main-grid-container" class="grid grid-cols-1 md:grid-cols-2 gap-6">
@@ -1170,7 +1257,32 @@
                     <div id="editor-save-status" class="text-xs text-slate-400 font-medium opacity-0 transition-opacity"><i class="fas fa-check-circle text-emerald-500 mr-1"></i>已儲存</div>
                 </div>
                 <div class="flex items-center gap-2">
+                    <button id="editor-quick-import-btn" type="button" class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-amber-200 bg-amber-50 hover:bg-amber-100 text-amber-800 text-xs font-bold transition-colors" title="貼上 Threads / IG 等受防護貼文內文，快速轉為結構化筆記">
+                        <svg class="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                            <path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"></path>
+                            <rect x="8" y="2" width="8" height="4" rx="1" ry="1"></rect>
+                        </svg>
+                        <span>貼文補強</span>
+                    </button>
                     <button id="editor-layout-btn" class="text-slate-400 hover:text-indigo-600 transition-colors w-8 h-8 flex items-center justify-center rounded-lg hover:bg-indigo-50" title="切換版面"><i class="fas fa-columns"></i></button>
+                </div>
+            </div>
+            <!-- 貼文內文一鍵轉筆記補強區（預設收合） -->
+            <div id="editor-quick-import-panel" class="hidden border-b border-amber-100 bg-amber-50/50 px-6 py-4">
+                <div class="flex items-center justify-between gap-2 mb-2">
+                    <span class="text-xs font-bold text-amber-900">貼上社群貼文或文章內文，一鍵寫入結構化筆記（並解除「正文受防護」佔位狀態）</span>
+                    <button id="editor-quick-import-close-btn" type="button" class="text-xs text-slate-400 hover:text-slate-600 px-2 py-0.5 rounded">收合</button>
+                </div>
+                <textarea id="editor-quick-import-textarea" rows="4" placeholder="將 Threads / IG / 網頁複製的文字貼在這裡..." class="w-full rounded-xl border border-amber-200 bg-white p-3 text-xs text-slate-700 leading-relaxed focus:border-indigo-300 focus:outline-none focus:ring-2 focus:ring-indigo-100 resize-y"></textarea>
+                <div class="mt-2.5 flex flex-wrap items-center justify-between gap-2">
+                    <label class="inline-flex items-center gap-1.5 text-xs text-slate-600 cursor-pointer select-none">
+                        <input id="editor-quick-import-replace-stub" type="checkbox" checked class="w-3.5 h-3.5 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500">
+                        <span>若原本為佔位筆記則直接取代</span>
+                    </label>
+                    <div class="flex items-center gap-2">
+                        <button id="editor-quick-import-direct-btn" type="button" class="px-3 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-bold transition-colors">直接分段寫入</button>
+                        <button id="editor-quick-import-ai-btn" type="button" class="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold transition-colors">AI 整理寫入</button>
+                    </div>
                 </div>
             </div>
             <!-- Body -->
