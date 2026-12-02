@@ -9,4 +9,5 @@ firebase-debug.*.log
 .env
 .env.*
 !.env.example
+.brainrc.json
 docs/firebase.json

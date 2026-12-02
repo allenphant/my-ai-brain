@@ -1,0 +1,34 @@
+---
+name: my-ai-brain-cli
+description: 使用 brain CLI 管理 My AI Brain 知識庫（檢索、分類、新增、補充筆記、清理佔位卡片、去重與安全軟刪除還原）
+---
+
+# My AI Brain CLI 操作指南
+
+當需要查詢、整理、新增或維護使用者的 `my-ai-brain` 知識庫時，優先透過專案內建的 `brain` CLI 執行，而非手寫臨時 Firestore 腳本。
+
+## 執行方式
+
+- 專案根目錄執行：`node bin/brain.mjs <command> --json`（或全域安裝 `npm link` 後直接執行 `brain <command> --json`）
+- **Agent 呼叫時一律加上 `--json`**，以取得結構化 JSON 輸出。
+- 憑證來源（依序自動偵測）：環境變數 `DEFAULT_USER_UID` / `FIREBASE_SERVICE_ACCOUNT_KEY` / `APP_ID`、`.brainrc.json`、`~/.config/my-ai-brain/config.json`。
+
+## 常用指令工作流
+
+1. **健檢與檢索**
+   - `brain stats --json`：檢視總卡片數、實質筆記、佔位筆記（Stub）、無 Tag 與重複網址數量。
+   - `brain categories --json`：取得所有分類 ID 與名稱對照。
+   - `brain search "<關鍵字>" --limit 20 --json`：跨全庫搜尋（含手寫筆記 `noteSearchText`）。
+   - `brain get <category> <cardId> --json`：讀取單張卡片完整正文與筆記。
+
+2. **清理與維護**
+   - `brain stubs [--cat <col>] --limit 30 --json`：列出受社群反爬蟲防護的佔位筆記卡片。
+   - `brain dedup --json`：找出跨分類重複網址群組。
+   - `brain backfill-index --dry-run --json`：預覽缺少 `noteSearchText` 的既有筆記，確認後移除 `--dry-run` 執行回填。
+
+3. **安全寫入與整理**
+   - `brain add "<內容與網址>" --cat <col> [--note "..."] [--tags "Tag1,Tag2"] --json`：自動清除追蹤參數並阻擋重複網址（強制建立才加 `--force`）。
+   - `brain note <category> <cardId> --text "<整理後筆記>" --replace-stub --json`：寫入結構化筆記、自動同步 `noteSearchText` 並在原為佔位筆記時直接取代。
+   - `brain move <cardId> --from <src> --to <dst> --json`：原子搬移卡片與 `details/note`（支援 `--dry-run`）。
+   - `brain delete <category> <cardId> --json`：**預設走軟刪除（Soft Delete）**，備份進 `trash` 並寫入 `auditLogs`。禁止未經使用者明確同意使用 `--hard`。
+   - `brain trash --json` / `brain restore <trashId> --json`：檢視與一鍵還原軟刪除卡片。
