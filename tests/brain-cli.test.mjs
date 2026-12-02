@@ -227,6 +227,8 @@ test('CLI backfillNoteIndex indexes existing details/note in dry-run and real mo
         [`${base}/categories/bookmarks`]: { name: '稍後閱讀', type: 'bookmark', order: 1 },
         [`${base}/bookmarks/a1`]: { text: 'https://github.com/facebook/react', createdAt: 100 },
         [`${base}/bookmarks/a1/details/note`]: { data: { blocks: [{ type: 'paragraph', data: { text: 'React 原始碼筆記' } }] } },
+        [`${base}/bookmarks/a_stub`]: { text: 'https://www.threads.com/share/XYZ/', createdAt: 150 },
+        [`${base}/bookmarks/a_stub/details/note`]: { data: { blocks: [{ type: 'paragraph', data: { text: '由 Tier 1 / yt-dlp 自動解析來源：Threads' } }] } },
         [`${base}/inbox/a2`]: { text: 'https://github.com/facebook/react/?utm_source=x', createdAt: 200 }
     });
     const service = createBrainCliService(adapter);
@@ -238,12 +240,15 @@ test('CLI backfillNoteIndex indexes existing details/note in dry-run and real mo
     const dryRes = await service.backfillNoteIndex({ dryRun: true });
     assert.equal(dryRes.dryRun, true);
     assert.equal(dryRes.updatedCount, 1);
+    assert.equal(dryRes.skippedStubs, 1);
     assert.equal(store.get(`${base}/bookmarks/a1`).noteSearchText, undefined);
 
     const realRes = await service.backfillNoteIndex({ dryRun: false });
     assert.equal(realRes.dryRun, false);
     assert.equal(realRes.updatedCount, 1);
+    assert.equal(realRes.skippedStubs, 1);
     assert.match(store.get(`${base}/bookmarks/a1`).noteSearchText, /React 原始碼筆記/);
+    assert.equal(store.get(`${base}/bookmarks/a_stub`).noteSearchText, undefined);
 });
 
 test('CLI files and SKILL.md contain zero emoji', async () => {

@@ -8,6 +8,7 @@ import {
     normalizeUrlForDedup,
     extractNormalizedUrls,
     findDuplicateUrlCard,
+    isStubResearchText,
     getCardResearchStatus
 } from '../card-hygiene.mjs';
 import {
@@ -568,6 +569,7 @@ export function createBrainCliService(firestoreAdapter) {
 
         const updated = [];
         let scanned = 0;
+        let skippedStubs = 0;
 
         for (const [colId, items] of allEntries) {
             for (const item of items) {
@@ -579,6 +581,10 @@ export function createBrainCliService(firestoreAdapter) {
                 const noteData = noteSnap.exists ? (noteSnap.data()?.data || noteSnap.data()) : (item.note || null);
                 const plain = extractNoteSearchText(noteData);
                 if (!plain) continue;
+                if (isStubResearchText(plain) || getCardResearchStatus(item) === 'stub') {
+                    skippedStubs++;
+                    continue;
+                }
 
                 if (!dryRun) {
                     await getUserDocRef(colId, item.id).update({
@@ -595,12 +601,13 @@ export function createBrainCliService(firestoreAdapter) {
         }
 
         if (!dryRun && updated.length > 0) {
-            await writeAuditLog('backfill_note_index', { count: updated.length });
+            await writeAuditLog('backfill_note_index', { count: updated.length, skippedStubs });
         }
 
         return {
             dryRun: Boolean(dryRun),
             scannedMissingIndex: scanned,
+            skippedStubs,
             updatedCount: updated.length,
             updated
         };
