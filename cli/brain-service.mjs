@@ -294,6 +294,33 @@ export function createBrainCliService(firestoreAdapter) {
         };
     }
 
+    async function editCard({ category, cardId, text } = {}) {
+        if (!category || !cardId) throw new Error('category 與 cardId 皆為必填。');
+        const cleanedText = sanitizeUrlsInText(String(text || '').trim());
+        if (!cleanedText) throw new Error('新的卡片內容 text 不可為空。');
+
+        const cardRef = getUserDocRef(category, cardId);
+        const snap = await cardRef.get();
+        if (!snap.exists) throw new Error(`在分類 "${category}" 中找不到卡片 "${cardId}"。`);
+
+        const prevText = snap.data()?.text || '';
+        const now = Date.now();
+        await cardRef.update({
+            text: cleanedText,
+            cardSearchText: cleanedText.toLocaleLowerCase('zh-Hant'),
+            updatedAt: now
+        });
+
+        await writeAuditLog('edit_card', { cardId, category, prevText, newText: cleanedText });
+        return {
+            success: true,
+            id: cardId,
+            category,
+            prevText,
+            text: cleanedText
+        };
+    }
+
     async function updateCardNote({ category, cardId, noteText, title = 'CLI 補充筆記', replace = false, replaceStub = false } = {}) {
         if (!category || !cardId) throw new Error('category 與 cardId 皆為必填。');
         const cleaned = String(noteText || '').trim();
@@ -619,6 +646,7 @@ export function createBrainCliService(firestoreAdapter) {
         getCard,
         searchCards,
         addCard,
+        editCard,
         updateCardNote,
         moveCard,
         deleteCard,

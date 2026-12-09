@@ -28,6 +28,7 @@ description: 使用 brain CLI 管理 My AI Brain 知識庫（檢索、分類、�
 
 3. **安全寫入與整理**
    - `brain add "<內容與網址>" --cat <col> [--note "..."] [--tags "Tag1,Tag2"] --json`：自動清除追蹤參數並阻擋重複網址（強制建立才加 `--force`）。
+   - `brain edit <category> <cardId> --text "<新內容>" --json`：修改卡片正文（自動清除追蹤參數並更新 `cardSearchText`）。
    - `brain note <category> <cardId> --text "<整理後筆記>" --replace-stub --json`：寫入結構化筆記、自動同步 `noteSearchText` 並在原為佔位筆記時直接取代。
    - `brain move <cardId> --from <src> --to <dst> --json`：原子搬移卡片與 `details/note`（支援 `--dry-run`）。
    - `brain delete <category> <cardId> --json`：**預設走軟刪除（Soft Delete）**，備份進 `trash` 並寫入 `auditLogs`。禁止未經使用者明確同意使用 `--hard`。

@@ -62,6 +62,7 @@ My AI Brain CLI (brain)
 寫入與整理（含防呆與軟刪除護欄）:
   brain add <text> [--cat inbox] [--note "..."] [--tags "tag1,tag2"] [--force]
                                                新增卡片（自動去追蹤參數與重複偵測）
+  brain edit <category> <cardId> --text "..."  修改卡片文字（自動去追蹤參數並同步 cardSearchText）
   brain note <category> <cardId> (--text "..." | --file <path>) [--title "..."] [--replace-stub] [--replace]
                                                補充或更新卡片筆記並同步 noteSearchText 索引
   brain move <cardId> --from <src> --to <dst> [--dry-run]
@@ -213,6 +214,13 @@ export async function runCli(argv = process.argv.slice(2)) {
                 noteText: opts.note || '',
                 tags: opts.tags ? opts.tags.split(',').map(s => s.trim()).filter(Boolean) : [],
                 force: Boolean(opts.force)
+            });
+            break;
+        case 'edit':
+            output = await service.editCard({
+                category: rest[0],
+                cardId: rest[1],
+                text: opts.text || rest.slice(2).join(' ')
             });
             break;
         case 'note': {

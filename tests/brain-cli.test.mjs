@@ -156,6 +156,15 @@ test('CLI addCard strips tracking params, blocks duplicates by default, and writ
     const searchRes = await service.searchCards({ query: '重點二' });
     assert.equal(searchRes.totalMatches, 1);
     assert.equal(searchRes.results[0].id, added.id);
+
+    // 測試 editCard 更新文字與剝離追蹤參數
+    const edited = await service.editCard({
+        category: 'bookmarks',
+        cardId: added.id,
+        text: '完美Saas 配置 https://github.com/satnaing/shadcn-admin?utm_source=x dashboard UI'
+    });
+    assert.equal(edited.success, true);
+    assert.equal(edited.text, '完美Saas 配置 https://github.com/satnaing/shadcn-admin dashboard UI');
 });
 
 test('CLI deleteCard performs soft delete to trash and restoreFromTrash restores card and note intact', async () => {
