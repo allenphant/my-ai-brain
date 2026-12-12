@@ -40,7 +40,7 @@ export function configFromEnv(env = process.env) {
     oauthSecret: env.OAUTH_TOKEN_SECRET || '',
     allowedUid: env.DEFAULT_USER_UID || '',
     allowedRedirectUris: parseRedirectAllowlist(env.OAUTH_ALLOWED_REDIRECT_URIS),
-    firebaseWebConfig: parseFirebaseWebConfig(env.FIREBASE_WEB_CONFIG)
+    firebaseWebConfig: parseFirebaseWebConfig(env.BRAIN_WEB_CONFIG || env.FIREBASE_WEB_CONFIG)
   };
 }
 
@@ -124,7 +124,7 @@ export function createApp(options = {}) {
     });
 
     if (!firebaseWebConfig) {
-      logger.warn('[WARN] OAuth is on but FIREBASE_WEB_CONFIG is not set; the sign-in page cannot log in.');
+      logger.warn('[WARN] OAuth is on but BRAIN_WEB_CONFIG is not set; the sign-in page cannot log in.');
     }
   } else if (oauthSecret || publicBaseUrl) {
     logger.warn('[WARN] OAuth needs OAUTH_TOKEN_SECRET, PUBLIC_BASE_URL (or RENDER_EXTERNAL_URL) and DEFAULT_USER_UID; OAuth is off.');

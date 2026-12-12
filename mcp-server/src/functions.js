@@ -11,7 +11,8 @@ import { detectPublicBaseUrl } from './public-url.js';
  * 使用函式的預設服務帳戶連 Firestore 與 Firebase Auth，不需要 Service Account 金鑰。
  *
  * 機密（firebase functions:secrets:set）：OAUTH_TOKEN_SECRET、MCP_API_KEY
- * 參數（部署時 CLI 會詢問，存進 .env.<專案 ID>）：DEFAULT_USER_UID、FIREBASE_WEB_CONFIG 等
+ * 參數（部署時 CLI 會詢問，存進 .env.<專案 ID>）：DEFAULT_USER_UID、BRAIN_WEB_CONFIG 等
+ * 注意：Firebase 保留 FIREBASE_、X_GOOGLE_、EXT_、KIT_ 開頭的名稱，參數不能用這些開頭
  */
 
 const OAUTH_TOKEN_SECRET = defineSecret('OAUTH_TOKEN_SECRET');
@@ -20,7 +21,7 @@ const MCP_API_KEY = defineSecret('MCP_API_KEY');
 const DEFAULT_USER_UID = defineString('DEFAULT_USER_UID', {
   description: '唯一能登入連接器的 Firebase UID'
 });
-const FIREBASE_WEB_CONFIG = defineString('FIREBASE_WEB_CONFIG', {
+const BRAIN_WEB_CONFIG = defineString('BRAIN_WEB_CONFIG', {
   description: '網頁版 Firebase 設定 JSON（docs/firebase.json 的內容，一行）'
 });
 const MCP_READ_ONLY = defineString('MCP_READ_ONLY', {
@@ -55,7 +56,7 @@ function appFor(req) {
       oauthSecret: OAUTH_TOKEN_SECRET.value(),
       allowedUid: DEFAULT_USER_UID.value(),
       allowedRedirectUris: parseRedirectAllowlist(OAUTH_ALLOWED_REDIRECT_URIS.value()),
-      firebaseWebConfig: parseFirebaseWebConfig(FIREBASE_WEB_CONFIG.value())
+      firebaseWebConfig: parseFirebaseWebConfig(BRAIN_WEB_CONFIG.value())
     });
     appsByBaseUrl.set(publicBaseUrl, app);
   }

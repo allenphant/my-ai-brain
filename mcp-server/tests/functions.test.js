@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { detectPublicBaseUrl } from '../src/public-url.js';
-import { findForbiddenKeys, checkDir } from '../scripts/check-deploy-env.mjs';
+import { findForbiddenKeys, findReservedKeys, checkDir } from '../scripts/check-deploy-env.mjs';
 import { API_KEY, OAUTH_SECRET, ALLOWED_UID } from './helpers.js';
 
 const RUN_HOST = 'brainmcp-abc123xyz-de.a.run.app';
@@ -27,9 +27,28 @@ test('deploy env check flags keys that must not be uploaded', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'deploy-env-'));
   fs.writeFileSync(path.join(dir, '.env.local'), 'MCP_API_KEY=local-only\n');
   fs.writeFileSync(path.join(dir, '.env.my-project'), 'DEFAULT_USER_UID=abc\n');
-  assert.deepEqual(checkDir(dir), []);
+  assert.deepEqual(checkDir(dir), { secrets: [], reserved: [] });
   fs.writeFileSync(path.join(dir, '.env'), 'OAUTH_TOKEN_SECRET=oops\n');
-  assert.deepEqual(checkDir(dir), ['.env: OAUTH_TOKEN_SECRET']);
+  assert.deepEqual(checkDir(dir), { secrets: ['.env: OAUTH_TOKEN_SECRET'], reserved: [] });
+});
+
+test('deploy env check flags names Firebase reserves', () => {
+  assert.deepEqual(findReservedKeys('FIREBASE_WEB_CONFIG={}\nX_GOOGLE_A=1\nEXT_B=1\nKIT_C=1\nBRAIN_WEB_CONFIG={}\nFIREBASE_SERVICE_ACCOUNT_KEY={}'), [
+    'FIREBASE_WEB_CONFIG',
+    'X_GOOGLE_A',
+    'EXT_B',
+    'KIT_C'
+  ]);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'deploy-env-'));
+  fs.writeFileSync(path.join(dir, '.env.my-project'), 'DEFAULT_USER_UID=abc\nFIREBASE_WEB_CONFIG={}\n');
+  assert.deepEqual(checkDir(dir), { secrets: [], reserved: ['.env.my-project: FIREBASE_WEB_CONFIG（請改名為 BRAIN_WEB_CONFIG）'] });
+});
+
+test('every function param and secret avoids reserved prefixes', () => {
+  const src = fs.readFileSync(new URL('../src/functions.js', import.meta.url), 'utf8');
+  const names = [...src.matchAll(/define(?:String|Secret|Int|Boolean)\('([A-Z0-9_]+)'/g)].map((m) => m[1]);
+  assert.ok(names.includes('BRAIN_WEB_CONFIG'));
+  for (const n of names) assert.ok(!/^(X_GOOGLE_|FIREBASE_|EXT_|KIT_)/.test(n), n);
 });
 
 function request(port, { method = 'GET', path: p, host, headers = {}, body }) {
@@ -53,7 +72,7 @@ test('Firebase function entry serves OAuth metadata for its run.app URL', async 
     OAUTH_TOKEN_SECRET: OAUTH_SECRET,
     MCP_API_KEY: API_KEY,
     DEFAULT_USER_UID: ALLOWED_UID,
-    FIREBASE_WEB_CONFIG: JSON.stringify({ apiKey: 'k', authDomain: 'demo.firebaseapp.com', projectId: 'demo' }),
+    BRAIN_WEB_CONFIG: JSON.stringify({ apiKey: 'k', authDomain: 'demo.firebaseapp.com', projectId: 'demo' }),
     MCP_READ_ONLY: 'true',
     PUBLIC_BASE_URL: '',
     APP_ID: 'my-personal-ai-brain',

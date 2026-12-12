@@ -74,7 +74,7 @@ export function renderLoginPage({ ticket, clientName, redirectHost, callbackPath
     </div>
     <button id="loginBtn" type="button"${configMissing ? ' disabled' : ''}>使用 Google 帳號登入並授權</button>
     <div id="status" class="status${configMissing ? ' err' : ''}">${
-      configMissing ? '伺服器尚未設定 FIREBASE_WEB_CONFIG，無法登入。' : '如果回到的網址不是你預期的應用程式，請不要登入。'
+      configMissing ? '伺服器尚未設定 BRAIN_WEB_CONFIG，無法登入。' : '如果回到的網址不是你預期的應用程式，請不要登入。'
     }</div>
   </main>
 ${configMissing ? '' : `
