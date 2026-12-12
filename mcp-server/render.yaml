@@ -1,18 +1,26 @@
 services:
   - type: web
     name: my-ai-brain-mcp
-    env: node
+    runtime: node
     plan: free
-    buildCommand: npm ci --only=production
+    rootDir: mcp-server
+    buildCommand: npm ci --omit=dev
     startCommand: npm start
+    healthCheckPath: /health
     envVars:
       - key: PORT
         value: 3000
       - key: APP_ID
         value: my-personal-ai-brain
+      - key: MCP_READ_ONLY
+        value: "true"
       - key: DEFAULT_USER_UID
+        sync: false
+      - key: FIREBASE_SERVICE_ACCOUNT_KEY
+        sync: false
+      - key: FIREBASE_WEB_CONFIG
         sync: false
       - key: MCP_API_KEY
         generateValue: true
-      - key: FIREBASE_SERVICE_ACCOUNT_KEY
-        sync: false
+      - key: OAUTH_TOKEN_SECRET
+        generateValue: true

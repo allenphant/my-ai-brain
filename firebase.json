@@ -10,6 +10,27 @@
         "firebase-debug.*.log",
         "*.local"
       ]
+    },
+    {
+      "source": "mcp-server",
+      "codebase": "mcp-server",
+      "ignore": [
+        "node_modules",
+        ".git",
+        "firebase-debug.log",
+        "firebase-debug.*.log",
+        "*.local",
+        "service-account.json",
+        "tests",
+        "scripts/run-wave1-backfill.mjs",
+        "Dockerfile",
+        "render.yaml",
+        ".env.example"
+      ],
+      "predeploy": [
+        "npm --prefix \"$RESOURCE_DIR\" test",
+        "node \"$RESOURCE_DIR/scripts/check-deploy-env.mjs\""
+      ]
     }
   ],
   "emulators": {

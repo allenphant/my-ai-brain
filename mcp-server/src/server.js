@@ -1,15 +1,40 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import * as domain from './services/domain.js';
-import { readUrlContent } from './services/fetcher.js';
 
-export function createMcpServer() {
+/** 唯讀模式只註冊這些工具：只讀取卡片，不搬移、新增、刪除或改寫任何資料，也不代抓外部網址。 */
+export const READ_ONLY_TOOL_NAMES = Object.freeze([
+  'list_categories',
+  'get_inbox_items',
+  'get_category_items',
+  'search_items',
+  'get_knowledge_graph'
+]);
+
+/**
+ * MCP_READ_ONLY 未設定時預設為唯讀；只有明確設為 false / 0 / no / off 才開放寫入工具。
+ */
+export function resolveReadOnly(value) {
+  if (value === undefined || value === null) return true;
+  const normalized = String(value).trim().toLowerCase();
+  if (normalized === '') return true;
+  return !['false', '0', 'no', 'off'].includes(normalized);
+}
+
+export function createMcpServer({ readOnly = resolveReadOnly(process.env.MCP_READ_ONLY) } = {}) {
   const server = new McpServer({
     name: 'my-personal-ai-brain',
     version: '1.0.0'
   });
 
-  server.tool(
+  const readOnlyNames = new Set(READ_ONLY_TOOL_NAMES);
+  const tool = (name, description, schema, handler) => {
+    const isReadTool = readOnlyNames.has(name);
+    if (readOnly && !isReadTool) return;
+    server.tool(name, description, schema, { readOnlyHint: isReadTool }, handler);
+  };
+
+  tool(
     'list_categories',
     '列出個人 AI 大腦中所有可用的分類清單',
     {},
@@ -21,7 +46,7 @@ export function createMcpServer() {
     }
   );
 
-  server.tool(
+  tool(
     'get_inbox_items',
     '取得收件匣 (Inbox) 中尚未分類的原始碎片',
     {
@@ -35,7 +60,7 @@ export function createMcpServer() {
     }
   );
 
-  server.tool(
+  tool(
     'get_category_items',
     '取得特定分類下的卡片清單',
     {
@@ -50,7 +75,7 @@ export function createMcpServer() {
     }
   );
 
-  server.tool(
+  tool(
     'move_item',
     '將單一卡片從來源分類移至目標分類，自動連帶搬移筆記並更新排序',
     {
@@ -69,7 +94,7 @@ export function createMcpServer() {
     }
   );
 
-  server.tool(
+  tool(
     'batch_classify_items',
     '批次整理收件匣中的多筆碎片 (單次上限 50 筆)',
     {
@@ -91,7 +116,7 @@ export function createMcpServer() {
     }
   );
 
-  server.tool(
+  tool(
     'create_item',
     '在指定分類或收件匣中建立一張新卡片',
     {
@@ -108,7 +133,7 @@ export function createMcpServer() {
     }
   );
 
-  server.tool(
+  tool(
     'delete_item',
     '刪除指定分類下的卡片及其筆記子集合',
     {
@@ -123,7 +148,7 @@ export function createMcpServer() {
     }
   );
 
-  server.tool(
+  tool(
     'search_items',
     '模糊搜尋全庫卡片內容',
     {
@@ -138,7 +163,7 @@ export function createMcpServer() {
     }
   );
 
-  server.tool(
+  tool(
     'get_knowledge_graph',
     '取得個人大腦的雙向鏈結知識圖譜 (LLM Wiki & Graph Network)。支援以關鍵字、標籤或卡片ID查詢關聯節點與脈絡，輸出 Obsidian 風格的 [[雙向鏈結]] Markdown 與圖譜拓撲。',
     {
@@ -158,7 +183,7 @@ export function createMcpServer() {
     }
   );
 
-  server.tool(
+  tool(
     'enrich_media_card',
     '對指定卡片執行多模態影音/多圖深入解析 (支援 Instagram Reel、YouTube、Carousel 多圖貼文)，自動提取工具清單、產出結構化筆記、對齊標籤並建立全文檢索索引。',
     {
@@ -175,7 +200,7 @@ export function createMcpServer() {
     }
   );
 
-  server.tool(
+  tool(
     'read_url_content',
     '抓取並萃取指定網址之正文內容 (具備 SSRF 防護)',
     {
@@ -183,6 +208,8 @@ export function createMcpServer() {
       maxLength: z.number().optional().describe('內文字數上限 (預設 3000)')
     },
     async ({ url, maxLength }) => {
+      // 延遲載入 jsdom，縮短 Cloud Functions 冷啟動
+      const { readUrlContent } = await import('./services/fetcher.js');
       const res = await readUrlContent(url, maxLength);
       return {
         content: [{ type: 'text', text: JSON.stringify(res, null, 2) }]
