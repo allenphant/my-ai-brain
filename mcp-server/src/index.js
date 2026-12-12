@@ -3,7 +3,8 @@ import { fileURLToPath } from 'node:url';
 import { createApp, configFromEnv } from './app.js';
 import { initFirestore } from './services/firestore.js';
 
-dotenv.config();
+// .env.local 放本機金鑰（不會被 firebase deploy 上傳），.env 放一般設定
+dotenv.config({ path: ['.env.local', '.env'] });
 
 const PORT = process.env.PORT || 3000;
 const { app, oauthEnabled, readOnly, resourceUrl } = createApp(configFromEnv(process.env));

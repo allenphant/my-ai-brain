@@ -1,7 +1,6 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import * as domain from './services/domain.js';
-import { readUrlContent } from './services/fetcher.js';
 
 /** 唯讀模式只註冊這些工具：只讀取卡片，不搬移、新增、刪除或改寫任何資料，也不代抓外部網址。 */
 export const READ_ONLY_TOOL_NAMES = Object.freeze([
@@ -209,6 +208,8 @@ export function createMcpServer({ readOnly = resolveReadOnly(process.env.MCP_REA
       maxLength: z.number().optional().describe('內文字數上限 (預設 3000)')
     },
     async ({ url, maxLength }) => {
+      // 延遲載入 jsdom，縮短 Cloud Functions 冷啟動
+      const { readUrlContent } = await import('./services/fetcher.js');
       const res = await readUrlContent(url, maxLength);
       return {
         content: [{ type: 'text', text: JSON.stringify(res, null, 2) }]

@@ -55,7 +55,7 @@ npm install
 ```
 
 ### 2. 設定環境變數
-複製 `.env.example` 為 `.env` 並填入你的資訊：
+複製 `.env.example` 為 `.env.local` 並填入你的資訊（`.env.local` 不會被 `firebase deploy` 上傳）：
 ```ini
 PORT=3000
 APP_ID=my-personal-ai-brain
@@ -101,26 +101,40 @@ Claude 的自訂連接器只接受 OAuth 或不驗證，不能設定固定 heade
 
 * **探索**：未帶 Token 的 `/mcp` 請求回 `401`，`WWW-Authenticate` 指向 `/.well-known/oauth-protected-resource/mcp`；授權伺服器中繼資料在 `/.well-known/oauth-authorization-server`。
 * **註冊**：Claude 以 Dynamic Client Registration（`/register`）自動註冊。`client_id` 本身是簽章過的註冊資料，伺服器重啟或休眠後仍有效，不需要資料庫。只接受 `OAUTH_ALLOWED_REDIRECT_URIS` 允許的轉址網址，預設是 `https://claude.ai/api/mcp/auth_callback`、`https://claude.com/api/mcp/auth_callback`，以及 Claude Code 用的 `http://localhost/callback`、`http://127.0.0.1/callback`（任何埠號）。
+* **網址**：OAuth issuer 與 resource 取自 `PUBLIC_BASE_URL`；在 Cloud Functions 上留空時自動使用函式的 `*.run.app` 網址，在 Render 上自動使用 `RENDER_EXTERNAL_URL`。
 * **登入**：`/authorize` 顯示 Google 登入頁（Firebase Web Auth），伺服器以 `firebase-admin` 驗證 ID Token，只有 UID 等於 `DEFAULT_USER_UID`、且用 Google 登入的帳號能拿到授權碼。登入頁會顯示授權後要回到的網域。
 * **Token**：授權碼需 PKCE S256、5 分鐘內單次使用；Access Token 1 小時、綁定 `/mcp` 網址；Refresh Token 30 天，每次換發都輪替，舊的不能再用，且會確認 Firebase 帳號未停用。
 * **撤銷全部**：更換 `OAUTH_TOKEN_SECRET` 後重新部署，所有已發出的 Token 立即失效，Claude 會要求重新登入。
 * **限制**：「已使用」紀錄存在記憶體，伺服器重啟後清空。單一使用者情境下風險很低，若要更嚴格可再接 Firestore。
 
-### 部署到 Render 的步驟
+### 部署到 Firebase Cloud Functions（建議）
 
-1. **Render 建立服務**：New > Blueprint，選這個 repo，Blueprint 路徑填 `mcp-server/render.yaml`（或 New > Web Service，Root Directory 填 `mcp-server`）。
-2. **在 Render 填環境變數**（Environment 頁籤，值只放在 Render，不要貼到聊天或程式碼裡）：
+伺服器以第 2 代 Cloud Functions（`brainMcp`，區域 `asia-east1`）部署在同一個 Firebase 專案，用函式的預設服務帳戶連 Firestore 與 Firebase Auth，**不需要 Service Account 金鑰**。`firebase.json` 已加入 `mcp-server` codebase，部署前會自動跑測試並檢查 `.env` 沒有夾帶金鑰。
+
+1. **Blaze 方案**：Cloud Functions 需要 Blaze（需綁信用卡，個人用量通常在免費額度內）。專案已是 Blaze 就跳過。
+2. **安裝套件**（在 repo 根目錄）：`npm --prefix mcp-server ci`
+3. **設定兩個機密**（值由指令隨機產生，直接存進 Secret Manager，不會顯示或寫進檔案）：
+   ```bash
+   openssl rand -base64 48 | firebase functions:secrets:set OAUTH_TOKEN_SECRET --data-file=-
+   openssl rand -base64 48 | firebase functions:secrets:set MCP_API_KEY --data-file=-
+   ```
+   `MCP_API_KEY` 是給自己設定 header 的客戶端用的固定 Token，需要時用 `firebase functions:secrets:access MCP_API_KEY` 查看。
+4. **部署**：`firebase deploy --only functions:mcp-server`。第一次部署 CLI 會詢問參數並存到 `mcp-server/.env.<專案 ID>`：
    * `DEFAULT_USER_UID`：你的 Firebase UID（本機 `.brainrc.json` 的 `uid`）。
-   * `FIREBASE_SERVICE_ACCOUNT_KEY`：Service Account JSON 的完整內容。
    * `FIREBASE_WEB_CONFIG`：網頁版 Firebase 設定（本機 `docs/firebase.json` 的內容，壓成一行 JSON）。
-   * `OAUTH_TOKEN_SECRET`、`MCP_API_KEY`：Blueprint 會自動產生，不用自己填。
-   * `MCP_READ_ONLY`：Blueprint 預設 `true`。
-   * `PUBLIC_BASE_URL`：可不填，Render 會自動提供 `RENDER_EXTERNAL_URL`。用自訂網域時才填。
-3. **Firebase 授權網域**：Firebase Console > Authentication > Settings > Authorized domains，加入 Render 給的網域（例如 `your-mcp.onrender.com`），否則登入頁會顯示 unauthorized-domain。
-4. **確認**：打開 `https://your-mcp.onrender.com/health` 看到 `ok`；`/.well-known/oauth-protected-resource/mcp` 的 `resource` 應等於 `https://your-mcp.onrender.com/mcp`。
-5. **加成連接器**：Claude 的 Settings > Connectors（或 Plugins）> Add custom connector，URL 填 `https://your-mcp.onrender.com/mcp`，OAuth Client ID / Secret 留空。按 Connect 後會開啟登入頁，用你的 Google 帳號登入即可。
+   * `MCP_READ_ONLY`（預設 `true`）、`PUBLIC_BASE_URL`（留空）、`APP_ID`、`OAUTH_ALLOWED_REDIRECT_URIS`（留空）直接按 Enter。
+5. **取得網址**：部署完成時 CLI 會印出 Function URL，使用 `https://brainmcp-xxxxx-de.a.run.app` 這種 **run.app 網址**。`cloudfunctions.net` 網址路徑前面多一段函式名稱，不能當 OAuth issuer，伺服器在那個網址只接受固定 Bearer Token。
+6. **Firebase 授權網域**：Firebase Console > Authentication > Settings > Authorized domains，加入上一步的 run.app 網域（不含 `https://`），否則登入頁會顯示 unauthorized-domain。
+7. **確認**：打開 `https://<run.app 網域>/health` 看到 `ok`；`/.well-known/oauth-protected-resource/mcp` 的 `resource` 應等於 `https://<run.app 網域>/mcp`。
+8. **加成連接器**：Claude 的 Settings > Connectors（或 Plugins）> Add custom connector，URL 填 `https://<run.app 網域>/mcp`，OAuth Client ID / Secret 留空。按 Connect 後會開啟登入頁，用你的 Google 帳號登入即可。
 
-> Render 免費方案閒置約 15 分鐘會休眠，冷啟動可能超過 Claude 連線探索的 10 秒限制，第一次連線失敗時等伺服器醒來再按一次；常用的話建議改用不休眠的付費方案。
+> 注意：Firebase 會把 `mcp-server/.env` 與 `.env.<專案 ID>` 的內容當成函式環境變數上傳，這兩個檔案不能放金鑰。本機開發用的 `MCP_API_KEY`、`FIREBASE_SERVICE_ACCOUNT_KEY` 請放 `mcp-server/.env.local`（不會上傳，`npm start` 會讀）。`service-account.json` 已在 `firebase.json` 的 ignore 裡。
+>
+> 冷啟動：最小實例為 0，閒置後第一次請求要等函式啟動（通常幾秒）。設定了 `maxInstances: 1`，單一使用者夠用，也讓舊版 SSE 連線留在同一個實例。
+
+### 其他部署方式（Render / Docker）
+
+`render.yaml` 與 `Dockerfile` 仍可用：Render 需在環境變數填 `DEFAULT_USER_UID`、`FIREBASE_SERVICE_ACCOUNT_KEY`、`FIREBASE_WEB_CONFIG`，`OAUTH_TOKEN_SECRET` 與 `MCP_API_KEY` 由 Blueprint 自動產生，`PUBLIC_BASE_URL` 會自動取 `RENDER_EXTERNAL_URL`。授權網域與加連接器步驟同上。免費方案會休眠，冷啟動可能超過 Claude 的 10 秒探索限制。
 
 ## 外部 Agent 連線設定 (Client Config)
 
