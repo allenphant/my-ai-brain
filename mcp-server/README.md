@@ -11,7 +11,8 @@
    * 最新標準：`POST/GET /mcp` (Streamable HTTP)
    * 舊版相容：`GET /sse` + `POST /messages` (Legacy SSE)
 2. **安全與隔離 (Zero Leakage)**：
-   * 強制常數時間 Bearer Token 驗證 (`crypto.timingSafeEqual`)。
+   * 兩種認證可並存：固定 Bearer Token（`MCP_API_KEY`，常數時間比對）與 OAuth（給 Claude 自訂連接器，只有 `DEFAULT_USER_UID` 的 Google 帳號能登入）。
+   * 預設唯讀模式（`MCP_READ_ONLY` 未設定即唯讀），只開放搜尋與讀取工具。
    * 資料讀寫嚴格限定在 `DEFAULT_USER_UID` 底下，杜絕跨用戶越權。
 3. **SSRF 內網防護**：
    * `read_url_content` 工具內建 IP 攔截機制，禁止存取 `localhost`、RFC1918 私有網段與雲端 Metadata 服務。
@@ -37,6 +38,12 @@
 | `enrich_media_card` | 對指定卡片執行多模態影音/多圖深入解析（自動提取開源庫/指令/代碼、產出結構化筆記並對齊標籤）。 |
 | `read_url_content` | 抓取並解析目標網址的正文內容（SSRF 安全防護，以 Readability 抽取乾淨 Markdown）。 |
 
+### 唯讀模式 (`MCP_READ_ONLY`)
+
+`MCP_READ_ONLY` **未設定時預設為唯讀**，只註冊 `list_categories`、`get_inbox_items`、`get_category_items`、`search_items`、`get_knowledge_graph` 五個工具（都帶 `readOnlyHint`）。
+`move_item`、`batch_classify_items`、`create_item`、`delete_item`、`enrich_media_card` 會改寫資料，`read_url_content` 會代抓外部網址，唯讀模式都不註冊。
+需要完整工具時，明確設定 `MCP_READ_ONLY=false`。這個設定對整台伺服器生效，Bearer Token 與 OAuth 連線看到的工具相同。
+
 ---
 
 ## 快速開始 (本地運行)
@@ -54,9 +61,15 @@ PORT=3000
 APP_ID=my-personal-ai-brain
 DEFAULT_USER_UID=your_firebase_auth_uid
 MCP_API_KEY=your_super_secret_bearer_token
+MCP_READ_ONLY=true
 
 # Firebase Service Account JSON (可為 JSON 字串或檔案內容)
 FIREBASE_SERVICE_ACCOUNT_KEY='{"type":"service_account",...}'
+
+# OAuth（給 Claude 自訂連接器，選用；三項都設定才會開啟）
+PUBLIC_BASE_URL=https://your-mcp.onrender.com
+OAUTH_TOKEN_SECRET=至少 32 字元的隨機字串
+FIREBASE_WEB_CONFIG='{"apiKey":"...","authDomain":"...","projectId":"...","appId":"..."}'
 ```
 
 > **如何取得 Firebase Service Account？**
@@ -81,6 +94,33 @@ npm start
 4. 部署完成後，取得公開網址，例如：`https://your-mcp.onrender.com`。
 
 ---
+
+## 加成 Claude 自訂連接器 (OAuth)
+
+Claude 的自訂連接器只接受 OAuth 或不驗證，不能設定固定 header。本伺服器內建單一使用者的 OAuth 授權伺服器：
+
+* **探索**：未帶 Token 的 `/mcp` 請求回 `401`，`WWW-Authenticate` 指向 `/.well-known/oauth-protected-resource/mcp`；授權伺服器中繼資料在 `/.well-known/oauth-authorization-server`。
+* **註冊**：Claude 以 Dynamic Client Registration（`/register`）自動註冊。`client_id` 本身是簽章過的註冊資料，伺服器重啟或休眠後仍有效，不需要資料庫。只接受 `OAUTH_ALLOWED_REDIRECT_URIS` 允許的轉址網址，預設是 `https://claude.ai/api/mcp/auth_callback`、`https://claude.com/api/mcp/auth_callback`，以及 Claude Code 用的 `http://localhost/callback`、`http://127.0.0.1/callback`（任何埠號）。
+* **登入**：`/authorize` 顯示 Google 登入頁（Firebase Web Auth），伺服器以 `firebase-admin` 驗證 ID Token，只有 UID 等於 `DEFAULT_USER_UID`、且用 Google 登入的帳號能拿到授權碼。登入頁會顯示授權後要回到的網域。
+* **Token**：授權碼需 PKCE S256、5 分鐘內單次使用；Access Token 1 小時、綁定 `/mcp` 網址；Refresh Token 30 天，每次換發都輪替，舊的不能再用，且會確認 Firebase 帳號未停用。
+* **撤銷全部**：更換 `OAUTH_TOKEN_SECRET` 後重新部署，所有已發出的 Token 立即失效，Claude 會要求重新登入。
+* **限制**：「已使用」紀錄存在記憶體，伺服器重啟後清空。單一使用者情境下風險很低，若要更嚴格可再接 Firestore。
+
+### 部署到 Render 的步驟
+
+1. **Render 建立服務**：New > Blueprint，選這個 repo，Blueprint 路徑填 `mcp-server/render.yaml`（或 New > Web Service，Root Directory 填 `mcp-server`）。
+2. **在 Render 填環境變數**（Environment 頁籤，值只放在 Render，不要貼到聊天或程式碼裡）：
+   * `DEFAULT_USER_UID`：你的 Firebase UID（本機 `.brainrc.json` 的 `uid`）。
+   * `FIREBASE_SERVICE_ACCOUNT_KEY`：Service Account JSON 的完整內容。
+   * `FIREBASE_WEB_CONFIG`：網頁版 Firebase 設定（本機 `docs/firebase.json` 的內容，壓成一行 JSON）。
+   * `OAUTH_TOKEN_SECRET`、`MCP_API_KEY`：Blueprint 會自動產生，不用自己填。
+   * `MCP_READ_ONLY`：Blueprint 預設 `true`。
+   * `PUBLIC_BASE_URL`：可不填，Render 會自動提供 `RENDER_EXTERNAL_URL`。用自訂網域時才填。
+3. **Firebase 授權網域**：Firebase Console > Authentication > Settings > Authorized domains，加入 Render 給的網域（例如 `your-mcp.onrender.com`），否則登入頁會顯示 unauthorized-domain。
+4. **確認**：打開 `https://your-mcp.onrender.com/health` 看到 `ok`；`/.well-known/oauth-protected-resource/mcp` 的 `resource` 應等於 `https://your-mcp.onrender.com/mcp`。
+5. **加成連接器**：Claude 的 Settings > Connectors（或 Plugins）> Add custom connector，URL 填 `https://your-mcp.onrender.com/mcp`，OAuth Client ID / Secret 留空。按 Connect 後會開啟登入頁，用你的 Google 帳號登入即可。
+
+> Render 免費方案閒置約 15 分鐘會休眠，冷啟動可能超過 Claude 連線探索的 10 秒限制，第一次連線失敗時等伺服器醒來再按一次；常用的話建議改用不休眠的付費方案。
 
 ## 外部 Agent 連線設定 (Client Config)
 
