@@ -69,7 +69,7 @@ FIREBASE_SERVICE_ACCOUNT_KEY='{"type":"service_account",...}'
 # OAuth（給 Claude 自訂連接器，選用；三項都設定才會開啟）
 PUBLIC_BASE_URL=https://your-mcp.onrender.com
 OAUTH_TOKEN_SECRET=至少 32 字元的隨機字串
-FIREBASE_WEB_CONFIG='{"apiKey":"...","authDomain":"...","projectId":"...","appId":"..."}'
+BRAIN_WEB_CONFIG='{"apiKey":"...","authDomain":"...","projectId":"...","appId":"..."}'
 ```
 
 > **如何取得 Firebase Service Account？**
@@ -121,7 +121,8 @@ Claude 的自訂連接器只接受 OAuth 或不驗證，不能設定固定 heade
    `MCP_API_KEY` 是給自己設定 header 的客戶端用的固定 Token，需要時用 `firebase functions:secrets:access MCP_API_KEY` 查看。
 4. **部署**：`firebase deploy --only functions:mcp-server`。第一次部署 CLI 會詢問參數並存到 `mcp-server/.env.<專案 ID>`：
    * `DEFAULT_USER_UID`：你的 Firebase UID（本機 `.brainrc.json` 的 `uid`）。
-   * `FIREBASE_WEB_CONFIG`：網頁版 Firebase 設定（本機 `docs/firebase.json` 的內容，壓成一行 JSON）。
+   * `BRAIN_WEB_CONFIG`：網頁版 Firebase 設定（本機 `docs/firebase.json` 的內容，壓成一行 JSON）。
+   * Firebase 保留 `FIREBASE_`、`X_GOOGLE_`、`EXT_`、`KIT_` 開頭的名稱，所以這個參數叫 `BRAIN_WEB_CONFIG`；本機與 Render 仍接受舊名 `FIREBASE_WEB_CONFIG`。
    * `MCP_READ_ONLY`（預設 `true`）、`PUBLIC_BASE_URL`（留空）、`APP_ID`、`OAUTH_ALLOWED_REDIRECT_URIS`（留空）直接按 Enter。
 5. **取得網址**：部署完成時 CLI 會印出 Function URL，使用 `https://brainmcp-xxxxx-de.a.run.app` 這種 **run.app 網址**。`cloudfunctions.net` 網址路徑前面多一段函式名稱，不能當 OAuth issuer，伺服器在那個網址只接受固定 Bearer Token。
 6. **Firebase 授權網域**：Firebase Console > Authentication > Settings > Authorized domains，加入上一步的 run.app 網域（不含 `https://`），否則登入頁會顯示 unauthorized-domain。
@@ -134,7 +135,7 @@ Claude 的自訂連接器只接受 OAuth 或不驗證，不能設定固定 heade
 
 ### 其他部署方式（Render / Docker）
 
-`render.yaml` 與 `Dockerfile` 仍可用：Render 需在環境變數填 `DEFAULT_USER_UID`、`FIREBASE_SERVICE_ACCOUNT_KEY`、`FIREBASE_WEB_CONFIG`，`OAUTH_TOKEN_SECRET` 與 `MCP_API_KEY` 由 Blueprint 自動產生，`PUBLIC_BASE_URL` 會自動取 `RENDER_EXTERNAL_URL`。授權網域與加連接器步驟同上。免費方案會休眠，冷啟動可能超過 Claude 的 10 秒探索限制。
+`render.yaml` 與 `Dockerfile` 仍可用：Render 需在環境變數填 `DEFAULT_USER_UID`、`FIREBASE_SERVICE_ACCOUNT_KEY`、`BRAIN_WEB_CONFIG`，`OAUTH_TOKEN_SECRET` 與 `MCP_API_KEY` 由 Blueprint 自動產生，`PUBLIC_BASE_URL` 會自動取 `RENDER_EXTERNAL_URL`。授權網域與加連接器步驟同上。免費方案會休眠，冷啟動可能超過 Claude 的 10 秒探索限制。
 
 ## 外部 Agent 連線設定 (Client Config)
 

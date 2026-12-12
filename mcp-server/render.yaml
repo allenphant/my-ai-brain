@@ -18,7 +18,7 @@ services:
         sync: false
       - key: FIREBASE_SERVICE_ACCOUNT_KEY
         sync: false
-      - key: FIREBASE_WEB_CONFIG
+      - key: BRAIN_WEB_CONFIG
         sync: false
       - key: MCP_API_KEY
         generateValue: true
