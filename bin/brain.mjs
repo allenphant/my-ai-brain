@@ -1,7 +1,10 @@
 #!/usr/bin/env node
 /**
  * My AI Brain CLI (`brain`)
- * 提供人類與 AI Agent（如 Antigravity 雲端 Session）統一的命令列介面管理知識庫
+ * 提供人類與 AI Agent（本機 / 跨電腦 / Antigravity 雲端 Session）統一的命令列介面管理知識庫
+ * 支援兩種認證模式：
+ *   1. 使用者 Google 登入（`brain login`）-> 零依賴 Firestore REST API（遵守 Security Rules，無需私鑰）
+ *   2. Service Account（`FIREBASE_SERVICE_ACCOUNT_KEY`）-> Firebase Admin SDK（適合雲端 CI / 無頭容器）
  */
 
 import fs from 'node:fs';
@@ -10,33 +13,36 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { createBrainCliService } from '../cli/brain-service.mjs';
+import { createFirestoreRestAdapter } from '../cli/firestore-rest.mjs';
+import { runBrowserLogin, runLogout, readUserConfig, USER_CONFIG_PATH } from '../cli/auth-login.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const REPO_ROOT = path.resolve(__dirname, '..');
 
-function loadCliConfig() {
-    const candidates = [
-        path.join(REPO_ROOT, '.brainrc.json'),
-        path.join(os.homedir(), '.config', 'my-ai-brain', 'config.json')
-    ];
-    let fileConfig = {};
-    for (const filePath of candidates) {
-        if (fs.existsSync(filePath)) {
-            try {
-                fileConfig = JSON.parse(fs.readFileSync(filePath, 'utf8'));
-                break;
-            } catch {}
-        }
+function readJsonSafe(filePath) {
+    if (!fs.existsSync(filePath)) return {};
+    try {
+        return JSON.parse(fs.readFileSync(filePath, 'utf8'));
+    } catch {
+        return {};
     }
+}
 
+function loadCliConfig() {
+    const userConfig = readUserConfig(USER_CONFIG_PATH);
+    const repoConfig = readJsonSafe(path.join(REPO_ROOT, '.brainrc.json'));
+    const merged = { ...userConfig, ...repoConfig };
     const defaultKeyPath = path.join(REPO_ROOT, 'mcp-server', 'service-account.json');
+
     return {
-        appId: process.env.APP_ID || fileConfig.appId || 'my-personal-ai-brain',
-        uid: process.env.DEFAULT_USER_UID || fileConfig.uid || '',
-        serviceAccountKey: process.env.FIREBASE_SERVICE_ACCOUNT_KEY
-            || fileConfig.serviceAccountKey
-            || (fs.existsSync(defaultKeyPath) ? defaultKeyPath : '')
+        appId: process.env.APP_ID || merged.appId || 'my-personal-ai-brain',
+        uid: process.env.DEFAULT_USER_UID || merged.uid || '',
+        email: merged.email || '',
+        refreshToken: userConfig.refreshToken || merged.refreshToken || '',
+        firebaseConfig: userConfig.firebaseConfig || merged.firebaseConfig || null,
+        explicitServiceAccountKey: process.env.FIREBASE_SERVICE_ACCOUNT_KEY || repoConfig.serviceAccountKey || '',
+        fallbackServiceAccountKey: userConfig.serviceAccountKey || (fs.existsSync(defaultKeyPath) ? defaultKeyPath : '')
     };
 }
 
@@ -46,6 +52,12 @@ My AI Brain CLI (brain)
 
 用法:
   brain <command> [args] [options]
+
+帳戶與登入（零私鑰，透過瀏覽器 Google 登入連結個人 Firebase）:
+  brain login [--firebase-config <path>] [--no-browser]
+                                               開啟瀏覽器登入 Google 帳號並綁定個人知識庫
+  brain whoami                                 顯示目前登入狀態與連線模式
+  brain logout                                 清除本機登入憑證
 
 查詢與檢視:
   brain stats                                  顯示全庫健康度統計（實質筆記／佔位／重複／分類）
@@ -77,16 +89,35 @@ My AI Brain CLI (brain)
   --json                                       以純 JSON 輸出（建議 Agent 使用）
   --uid <uid>                                  覆寫 DEFAULT_USER_UID
   --app-id <id>                                覆寫 APP_ID
-  --key <path>                                 覆寫 FIREBASE_SERVICE_ACCOUNT_KEY
+  --key <path>                                 強制使用 Service Account 金鑰檔（Admin 模式）
   -h, --help                                   顯示說明
-
-環境變數或設定檔 (~/.config/my-ai-brain/config.json 或 .brainrc.json):
-  DEFAULT_USER_UID, FIREBASE_SERVICE_ACCOUNT_KEY, APP_ID
 `.trim();
     console.log(help);
 }
 
 function formatHumanOutput(command, data) {
+    if (command === 'login') {
+        console.log(`登入成功：${data.email || data.uid}`);
+        console.log(`  UID: ${data.uid}`);
+        console.log(`  Project: ${data.projectId} | App ID: ${data.appId}`);
+        console.log(`  設定檔已寫入（權限 0600）：${data.configPath}`);
+        if (data.verifiedCards !== undefined) {
+            console.log(`  連線驗證通過：已讀取到 ${data.verifiedCategories} 個分類`);
+        }
+        return;
+    }
+    if (command === 'logout') {
+        console.log(data.alreadyLoggedOut ? '目前沒有已儲存的登入憑證。' : `已登出並清除憑證（${data.configPath}）。`);
+        return;
+    }
+    if (command === 'whoami') {
+        console.log(`連線模式: ${data.authMode}`);
+        console.log(`UID: ${data.uid || '(未設定)'}`);
+        if (data.email) console.log(`Email: ${data.email}`);
+        if (data.projectId) console.log(`Firebase Project: ${data.projectId}`);
+        console.log(`App ID: ${data.appId}`);
+        return;
+    }
     if (command === 'categories') {
         data.forEach(c => console.log(`${c.id.padEnd(22)} ${String(c.count).padStart(4)}  ${c.name} (${c.type})`));
         return;
@@ -129,6 +160,53 @@ function formatHumanOutput(command, data) {
     console.log(JSON.stringify(data, null, 2));
 }
 
+async function resolveFirestoreAdapter({ opts, cfg }) {
+    const uid = opts.uid || cfg.uid;
+    const appId = opts['app-id'] || cfg.appId;
+    const explicitKey = opts.key || cfg.explicitServiceAccountKey;
+
+    const useRestUserAuth = !explicitKey
+        && Boolean(cfg.refreshToken)
+        && Boolean(cfg.firebaseConfig?.apiKey)
+        && Boolean(cfg.firebaseConfig?.projectId);
+
+    if (useRestUserAuth) {
+        if (!uid) {
+            throw new Error('缺少使用者 UID。請重新執行：brain login');
+        }
+        return {
+            authMode: 'user-rest',
+            adapter: createFirestoreRestAdapter({
+                projectId: cfg.firebaseConfig.projectId,
+                apiKey: cfg.firebaseConfig.apiKey,
+                refreshToken: cfg.refreshToken,
+                uid,
+                appId
+            })
+        };
+    }
+
+    const serviceAccountKey = explicitKey || cfg.fallbackServiceAccountKey;
+    if (!uid || !serviceAccountKey) {
+        throw new Error('尚未登入 My AI Brain。請先執行：brain login（或設定 FIREBASE_SERVICE_ACCOUNT_KEY 與 DEFAULT_USER_UID）。');
+    }
+
+    let firestoreMod;
+    try {
+        firestoreMod = await import('../mcp-server/src/services/firestore.js');
+    } catch (err) {
+        if (err?.code === 'ERR_MODULE_NOT_FOUND' || /firebase-admin/.test(String(err?.message || ''))) {
+            throw new Error('找不到 firebase-admin 依賴。建議改用零依賴登入：brain login；若需使用 Service Account 模式，請先執行：npm ci --prefix mcp-server');
+        }
+        throw err;
+    }
+    firestoreMod.initFirestore({ appId, uid, serviceAccountKey });
+    return {
+        authMode: 'service-account',
+        adapter: firestoreMod
+    };
+}
+
 export async function runCli(argv = process.argv.slice(2)) {
     const parsed = parseArgs({
         args: argv,
@@ -156,7 +234,9 @@ export async function runCli(argv = process.argv.slice(2)) {
             hard: { type: 'boolean', default: false },
             uid: { type: 'string' },
             'app-id': { type: 'string' },
-            key: { type: 'string' }
+            key: { type: 'string' },
+            'firebase-config': { type: 'string' },
+            'no-browser': { type: 'boolean', default: false }
         }
     });
 
@@ -169,25 +249,60 @@ export async function runCli(argv = process.argv.slice(2)) {
     }
 
     const cfg = loadCliConfig();
-    const uid = opts.uid || cfg.uid;
-    const appId = opts['app-id'] || cfg.appId;
-    const serviceAccountKey = opts.key || cfg.serviceAccountKey;
 
-    if (!uid) {
-        throw new Error('缺少使用者 UID。請設定環境變數 DEFAULT_USER_UID、使用 --uid，或建立 ~/.config/my-ai-brain/config.json。');
-    }
-
-    let firestoreMod;
-    try {
-        firestoreMod = await import('../mcp-server/src/services/firestore.js');
-    } catch (err) {
-        if (err?.code === 'ERR_MODULE_NOT_FOUND' || /firebase-admin/.test(String(err?.message || ''))) {
-            throw new Error('找不到 firebase-admin 依賴。若在新的雲端 Session 或全新環境執行，請先於專案根目錄執行：npm ci --prefix mcp-server');
+    if (command === 'login') {
+        const loginRes = await runBrowserLogin({
+            repoRoot: REPO_ROOT,
+            appId: opts['app-id'] || cfg.appId,
+            firebaseConfigPath: opts['firebase-config'] || '',
+            openInBrowser: !opts['no-browser']
+        });
+        try {
+            const verifyAdapter = createFirestoreRestAdapter({
+                projectId: loginRes.projectId,
+                apiKey: readUserConfig(USER_CONFIG_PATH).firebaseConfig?.apiKey,
+                refreshToken: readUserConfig(USER_CONFIG_PATH).refreshToken,
+                uid: loginRes.uid,
+                appId: loginRes.appId
+            });
+            const verifyService = createBrainCliService(verifyAdapter);
+            const cats = await verifyService.listCategoriesWithCounts();
+            loginRes.verifiedCategories = cats.length;
+            loginRes.verifiedCards = cats.reduce((acc, c) => acc + c.count, 0);
+        } catch (err) {
+            loginRes.verifyWarning = err.message;
         }
-        throw err;
+        if (opts.json) console.log(JSON.stringify(loginRes, null, 2));
+        else formatHumanOutput('login', loginRes);
+        return;
     }
-    firestoreMod.initFirestore({ appId, uid, serviceAccountKey });
-    const service = createBrainCliService(firestoreMod);
+
+    if (command === 'logout') {
+        const res = runLogout();
+        if (opts.json) console.log(JSON.stringify(res, null, 2));
+        else formatHumanOutput('logout', res);
+        return;
+    }
+
+    if (command === 'whoami') {
+        const explicitKey = opts.key || cfg.explicitServiceAccountKey;
+        const hasRest = !explicitKey && Boolean(cfg.refreshToken && cfg.firebaseConfig?.projectId);
+        const hasAdmin = Boolean(explicitKey || cfg.fallbackServiceAccountKey);
+        const info = {
+            authMode: hasRest ? 'user-rest (Google 登入)' : hasAdmin ? 'service-account (Admin SDK)' : 'not-logged-in',
+            uid: opts.uid || cfg.uid || '',
+            email: cfg.email || '',
+            projectId: cfg.firebaseConfig?.projectId || '',
+            appId: opts['app-id'] || cfg.appId,
+            configPath: USER_CONFIG_PATH
+        };
+        if (opts.json) console.log(JSON.stringify(info, null, 2));
+        else formatHumanOutput('whoami', info);
+        return;
+    }
+
+    const { adapter } = await resolveFirestoreAdapter({ opts, cfg });
+    const service = createBrainCliService(adapter);
 
     let output;
     switch (command) {

@@ -1,35 +1,29 @@
 ---
 name: my-ai-brain-cli
-description: 使用 brain CLI 管理與查詢 My AI Brain 個人知識庫（跨分類全文檢索、新增、補充筆記、清理佔位卡片、去重與安全軟刪除還原）
+description: 使用 brain CLI 管理與查詢 My AI Brain 個人知識庫（跨分類全文檢索、瀏覽器登入連結帳戶、新增、補充筆記、清理佔位卡片、去重與安全軟刪除還原）
 ---
 
 # My AI Brain CLI 操作指南
 
 當需要查詢、抓取、整理、新增或維護使用者的 `my-ai-brain` 知識庫時，優先透過 `brain` CLI 執行，而非手寫臨時 Firestore 腳本。
 
-## 環境與憑證準備（本機與 Antigravity 雲端 Session）
+## 首次使用與帳戶登入引導（跨電腦／新 Agent 必讀）
 
-1. **指令呼叫方式**
-   - 若已全域安裝（`npm link`）：直接執行 `brain <command> --json`
-   - 若在 `my-ai-brain` 專案目錄內：`node bin/brain.mjs <command> --json`
-   - 若在其他專案目錄呼叫本機知識庫：`node /home/cdc/CCdevelopment/my-ai-brain/bin/brain.mjs <command> --json`（或使用已連結的 `brain`）
+1. **檢查是否已安裝與登入**
+   - 先執行 `brain whoami --json`（若 `brain` 不在 `PATH`，可在專案目錄跑 `bash scripts/install-cli.sh`，或使用 `node bin/brain.mjs whoami --json`）。
+   - 若回傳 `authMode: "not-logged-in"`：
+     - **一般電腦（本機／新電腦）**：引導使用者執行 `brain login`（或由 Agent 執行 `brain login --no-browser` 並將終端機印出的 `http://localhost:<port>/` 網址提供給使用者開啟瀏覽器完成 Google 登入）。
+     - 登入成功後會將 `refreshToken` 與 `uid` 安全保存於 `~/.config/my-ai-brain/config.json`（權限 `0600`），**零額外依賴、不需 Service Account 私鑰**，且完全受使用者 Firestore Security Rules 保護。
+     - **無頭雲端容器（無法開瀏覽器）**：可注入環境變數 `DEFAULT_USER_UID` 與 `FIREBASE_SERVICE_ACCOUNT_KEY`，並於專案根目錄執行 `npm ci --prefix mcp-server`。
+
+2. **指令呼叫規範**
    - **Agent 呼叫時一律加上 `--json`**，以取得結構化 JSON 輸出。
-
-2. **雲端 Session 首次啟動檢查**
-   - `brain` CLI 依賴 `mcp-server/node_modules/firebase-admin`。
-   - 若在全新的 Antigravity 雲端容器看到缺少 `firebase-admin` 錯誤，先在 `my-ai-brain` 根目錄執行一次：
-     ```bash
-     npm ci --prefix mcp-server
-     ```
-
-3. **憑證來源（依序自動偵測）**
-   - 環境變數：`DEFAULT_USER_UID`、`FIREBASE_SERVICE_ACCOUNT_KEY`（JSON 字串或金鑰檔路徑）、`APP_ID`（預設 `my-personal-ai-brain`）
-   - 專案根目錄 `.brainrc.json`（受 `.gitignore` 保護，僅限本機）
-   - 使用者全域設定檔 `~/.config/my-ai-brain/config.json`
+   - 支援 `brain logout` 清除本機憑證。
 
 ## 常用指令工作流
 
 1. **健檢與檢索（唯讀）**
+   - `brain whoami --json`：確認目前認證模式（`user-rest` 或 `service-account`）與 UID。
    - `brain stats --json`：檢視總卡片數、實質筆記、佔位筆記（Stub）、無 Tag 與重複網址數量。
    - `brain categories --json`：取得所有分類 ID 與名稱對照。
    - `brain list [category] [--limit 25] [--status all|real|stub|none|untagged] [--domain all|threads|instagram|github|youtube|x|other_web|text_only] [--query "..."] --json`：依條件列出指定分類卡片。

@@ -84,6 +84,53 @@
 
 ---
 
+## `brain` CLI 安裝與跨電腦 Agent 銜接
+
+本專案內建零依賴的 Node.js 命令列工具 `brain`，可讓你在任何電腦、終端機或 AI Agent（Antigravity CLI / IDE、Claude Code、Codex CLI、Cursor）中直接查詢、新增、補充筆記與整理個人知識庫。
+
+### 在新電腦上 3 步驟安裝並連結帳戶（零私鑰）
+
+需求：Node.js 20 以上（建議 Node 24）。**不需要安裝 `node_modules`，也不需要下載 Firebase Service Account 私鑰。**
+
+1. **複製專案並執行安裝腳本（Linux / macOS）**：
+   ```bash
+   git clone https://github.com/allenphant/my-ai-brain.git
+   cd my-ai-brain
+   bash scripts/install-cli.sh
+   ```
+   *(若使用 Windows 或偏好 npm 全域連結，可改跑 `npm link`)*
+   安裝腳本會自動將 `brain` 連結到 `~/.local/bin/brain`，並將 Antigravity Skill 註冊至 `~/.gemini/config/skills/my-ai-brain-cli`。
+
+2. **執行一次瀏覽器 Google 登入**：
+   ```bash
+   brain login
+   ```
+   * 系統會在本機開啟一次性 `http://localhost:<port>` 頁面，點擊 **「使用 Google 帳號登入」**（使用與網頁版相同的 Google 帳號）。
+   * 登入後會自動取得你的 `uid` 與 Firebase `refreshToken`，安全存至 `~/.config/my-ai-brain/config.json`（權限 `0600`），並直接驗證分類讀取。
+   * 若使用自建 Firebase 專案（BYOD），可改帶 `--firebase-config <path>` 指定你的 Web `firebaseConfig` JSON。
+   * 存取全程透過 Firestore REST API 並嚴格遵守你的 Firestore Security Rules（僅限個人 `uid` 範圍）。
+
+3. **驗證與常用指令**：
+   ```bash
+   brain whoami
+   brain stats
+   brain search "UI 動畫" --json
+   brain get <category> <cardId> --json
+   brain logout   # 隨時清除本機憑證
+   ```
+
+### 讓另一台電腦的新 Agent 自動安裝並引導登入
+
+在另一台電腦開啟新的 Agent 對話時，直接貼上這句話即可完成銜接：
+
+> 「請先 `git clone https://github.com/allenphant/my-ai-brain.git` 並照 `README.md` 執行 `bash scripts/install-cli.sh` 安裝 `brain` CLI。檢查 `brain whoami`：如果還沒登入，請執行 `brain login` 並給我登入網址讓我用 Google 連結我的 Firebase 帳戶；連通後請用 `brain search ... --json` 幫我查詢知識庫。」
+
+### 無頭雲端容器（Headless Cloud Session）備選方案
+
+若在無法開啟瀏覽器的雲端 CI / 無頭容器執行，仍支援傳統 Service Account 模式：設定環境變數 `DEFAULT_USER_UID` 與 `FIREBASE_SERVICE_ACCOUNT_KEY`，並執行一次 `npm ci --prefix mcp-server`。
+
+---
+
 ## 遠端 MCP Server (Model Context Protocol)
 
 專案包含一套獨立的遠端 MCP Server（位於 [`mcp-server/`](file:///home/cdc/CCdevelopment/my-ai-brain/mcp-server/) 目錄），可將你的個人資料庫開放給支援 MCP 的外部 AI Agent：
