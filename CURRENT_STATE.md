@@ -1,75 +1,76 @@
-# feat(graph): 完成知識圖譜群島拓撲、0 按鈕動態實體發掘與 AI 語意對齊工具列
+# feat(cli,p0-p2): 完成 P0–P2 全站升級、app.js 三大控制器抽離、brain CLI 雲端 Skill 接軌與重複網址清零
 
-> **更新時間**：2026-09-10 14:54
-> **專案核心**：以 Vanilla JavaScript、Firebase、Tailwind CDN 與 Google Gemini API 打造之個人大腦 PWA，支援 Local-First / BYOD 資料庫架構、無人值守雲端研讀後端、遠端 MCP Server 與 Canvas 2D 互動式知識圖譜。
+> **更新時間**：2026-12-12 14:55
+> **專案核心**：以 Vanilla JavaScript（原生 ESM 零建置）、Firebase Firestore、Tailwind CDN、Google Gemini API 與 Node 24 CLI 打造之個人知識庫 PWA，支援 Local-First / BYOD、時間軸趨勢導航、分類聚焦與批次整理、Canvas 2D 知識圖譜、Remote MCP Server 與 `brain` 命令列工具。
 
 ## 本次對話目標
 
-解決知識圖譜中文字重疊、節點均質球狀堆疊（缺少分群語意）問題，並探討設計知識圖譜的持續維護演化機制，達成「日常 0 按鈕前端即時關聯成邊」與「按需 1 鍵 AI 語意對齊」的最佳架構。
+優化 `my-ai-brain` 介面與資料檢索體驗（看板標題跑版修復、時間軸精細化與趨勢折線圖、點卡直開編輯），完成系統全面體檢並落地 P0–P2 升級、啟動 `app.js` 模組化拆解（Step 1），並打造專為人類與 Antigravity 雲端 Session 設計的 `brain` CLI 與既有筆記搜尋索引回填。
 
 ## 已完成任務
 
-* **[知識圖譜物理模擬與拓撲升級（消滅圓球與文字重疊）]**：
-  * 實作群島型多焦點引力（Multi-focal cluster centers），依照卡片分類指派不同角度的空間環狀錨點，將各分類節點拉向獨立群島。
-  * 實作跨叢集斥力屏障（Inter-cluster repulsion barrier），同群保持凝聚、異群施加額外排斥，徹底打破傳統均質圓球堆疊。
-  * 實作 LinLog 對數彈簧模型與度數自適應斥力（Degree-adaptive repulsion），讓弱關聯節點自然沉澱於外圍。
-  * 實作 AABB 包圍盒文字防撞碰撞偵測與視角自動適配（`fitToView`），支援「焦點模式」與「全顯防撞模式」。
-  * `js/knowledge-graph-viewer.mjs`
-  * `js/knowledge-graph-data.mjs`
-  * `tests/knowledge-graph-data.test.mjs`
-* **[0 按鈕前端即時動態實體發掘（Zero-Button Dynamic Extraction）]**：
-  * 開啟圖譜時由純前端 15ms 內完成跨篇詞頻統計，自動偵測英文縮寫（如 CLABSI、FastAPI）、駝峰式與複合技術名詞。
-  * 搭配停用詞過濾（Stop Words Filter），只要未寫死名詞在 2 篇以上卡片出現即自動成立共現邊（權重 +3）。
-  * `js/knowledge-graph-data.mjs`
-  * `tests/knowledge-graph-data.test.mjs`
-* **[AI 語意對齊工具列按鈕（Semantic Alignment Helper）]**：
-  * 圖譜頂端控制列新增單色 SVG 線條按鈕，按需呼叫 Gemini Flash 模型歸納卡片樣本的同義詞與跨領域抽象概念。
-  * 對齊結果儲存於 `localStorage`（`my_ai_brain_dynamic_entities`），開啟圖譜時自動載入並即時局部重繪。
-  * `index.html`
-  * `app.js`
-* **[既有任務保留（Firebase BYOD & MCP Server）]**：
-  * Firebase 支援使用者本地設定 BYOD 架構，徹底避免金鑰暴露。
-  * 遠端 MCP Server 支援 Streamable HTTP 與 Legacy SSE 雙通訊協議與 9 大領域工具。
-  * `mcp-server/src/index.js`
-  * `mcp-server/src/server.js`
+* **[時間軸精細化、趨勢導航器與直開編輯（commit `699bcad`, `360795d`）]**：
+  * 修復看板分類 Header 擠壓跑版；將時間軸升級為依具體日期分組＋純向量 SVG 7 日移動平均趨勢導航器（14/30/60 天、Hover Scrubber、點擊跳轉日期），並將時間軸點卡改為直接開啟編輯器。
+  * `timeline-browser.mjs`、`timeline-analytics.mjs`、`tests/timeline-analytics.test.mjs`、`index.html`、`app.js`
+* **[P0–P2 效能、資料衛生、聚焦視圖與介面升級（commit `5abe1c0`）]**：
+  * **P0**：以 `categoryUnsubscribers` / `realtimeUnsubscribers` 修復 `onSnapshot` 監聽洩漏；衍生視圖 150ms debounce；看板單欄分頁（`BOARD_PAGE_SIZE = 25`）；新增 URL 去追蹤參數、跨分類重複網址防呆與「正文受防護」佔位筆記（Stub Note）辨識與徽章。
+  * **P1**：新增全寬分類聚焦視圖（狀態／網域／關鍵字篩選＋多選批次搬移／加 Tag／刪除）、手寫筆記 `noteSearchText` 全局搜尋索引、編輯器內建「貼文補強」一鍵轉結構化筆記面板。
+  * **P2**：頂部工具列統一單色線條 SVG＋`Ctrl+K` 提示、卡片操作列改採 `@media (hover: hover) and (pointer: fine)` 特徵偵測、移除 `<head>` 10 支同步阻塞 Editor.js 腳本改為按需延遲載入、全局搜尋鍵盤 `ArrowUp/Down/Enter` 導覽、`sw.js` 升級至 `ai-brain-v13`。
+  * `card-hygiene.mjs`、`card-search.mjs`、`tag-filter.mjs`、`js/note-indexer.mjs`、`js/focus-view.mjs`、`js/editor-loader.mjs`、`tests/card-hygiene.test.mjs`、`tests/p1-p2-upgrades.test.mjs`、`index.html`、`app.js`、`sw.js`
+* **[Step 1 重構：拆解 `app.js` 三大控制器（commit `61455ee`）]**：
+  * 從 `app.js` 抽離聚焦視圖、知識圖譜與編輯器三個獨立控制器（`app.js` 縮減逾 1,020 行至 6,294 行），並同步修復批次搬移原先呼叫未定義 `moveCardWithSubcollections` 的 Bug。
+  * `js/controllers/focus-controller.mjs`、`js/controllers/graph-controller.mjs`、`js/controllers/editor-controller.mjs`、`app.js`、`sw.js`
+* **[`brain` CLI 與既有實質筆記索引回填（commits `91deccc`, `31e5137`, `04acc5f`）]**：
+  * 建立零額外依賴的 Node 24 CLI，與前端共用 `card-hygiene.mjs` / `js/note-indexer.mjs` / `js/focus-view.mjs` 同一套契約；支援 `stats`、`categories`、`list`、`get`、`search`、`stubs`、`dedup`、`add`、`edit`、`note`、`move`、`delete`（預設軟刪除至 `trash`＋`auditLogs`）、`trash`、`restore`、`backfill-index`，全部支援 `--json`。
+  * 實跑 `backfill-index` 安全略過 492 張佔位筆記並補齊 36 篇真實手寫筆記的 `noteSearchText`；修正誤記連結卡片 `wmimOaaa7x1EwHWAVZF7`；建立 gitignore 的本機 `.brainrc.json` 免帶環境變數。
+  * `bin/brain.mjs`、`cli/brain-service.mjs`、`cli/SKILL.md`、`tests/brain-cli.test.mjs`、`package.json`、`.gitignore`
+* **[封存上一版狀態快照]**：將前版狀態保存至 `docs/wrap-up/states/2026-09-10-1454.md`。
 
 ## 進行中與卡點 (In Progress & Blockers)
 
-* **目前進度**：知識圖譜視覺防撞、群島拓撲、0 按鈕動態抽取與 AI 語意對齊按鈕全數完成，全套 119 項單元測試通過，已部署至 `main` 分支。
-* **下一步**：觀察實際卡片筆數大幅成長時（超過 500 篇）之力導向效能，評估是否將物理模擬遷移至 Web Worker 或加入 Barnes-Hut 樹狀演算法。
+* **目前進度**：全專案 **156 / 156 單元測試通過**、全檔案 0 emoji。已完成 Antigravity 標準 Skill（`.agents/skills/my-ai-brain-cli/SKILL.md`＋全域 symlink）、`bin/brain.mjs` 軟連結執行修復與 `firebase-admin` 缺失提示護欄，並完成全庫 **9 組重複網址清零**（5 張合併文字、10 張軟刪至 `trash` 可一鍵還原）。
+* **下一步**：
+  1. 在 Antigravity 雲端 Session 填入最小權限環境變數（`FIREBASE_SERVICE_ACCOUNT_KEY`、`DEFAULT_USER_UID`、`APP_ID`）即可透過 `my-ai-brain-cli` Skill 運作。
+  2. 依兩段式分流消化佔位筆記（先補齊 GitHub／公開網頁 Stub；Threads／IG 社群 Stub 採按需補強）。
+  3. 視需要繼續 Step 1 第二輪拆解（將剩餘 `app.js` 中的看板／AI 研讀佇列再抽成控制器），或升級至 Cloud Run Bearer Token 中繼方案。
 * **卡點 (Blocker)**：無。
 
 ## 避坑指南 (Failed Approaches)
 
-* **嘗試過的方法**：傳統單中心力導向加上單純調大斥力（Repulsion）。
-  * **為什麼失敗**：均質向心力會把所有節點拉向原點形成實心大圓球，調大斥力只會等比例放大球體直徑，節點依然在球面外緣均勻堆積，完全缺乏拓撲結構與分群特徵。
-  * **教訓**：必須依分類設定多焦點（Multi-focal anchors），並在跨分類節點間加入空間斥力懲罰屏障（Inter-cluster barrier），才能自然形成群島效應。
-* **嘗試過的方法**：在圖譜上強制每次自動發送卡片給 AI Agent 重建索引。
-  * **為什麼失敗**：成本高、延遲長（需等數秒甚至數十秒），且每次開啟圖譜或新增卡片都會消耗 API 配額，破壞流暢閱讀體驗。
-  * **教訓**：95% 拓撲連線應採用純前端正則與詞頻統計（0 延遲、0 成本），僅在需要跨領域同義詞提煉時才提供按需 1 鍵 AI 輔助。
-* **嘗試過的方法**（保留既有）：分步複製與刪除 `details/note` 子集合。
-  * **為什麼失敗**：分步執行非原子操作，中途若斷線會遺失卡片或殘留孤兒筆記資料。
-  * **教訓**：全數使用 Firestore `runTransaction` 保證搬移與刪除的原子性。
-* **嘗試過的方法**（保留既有）：傳統 URL Query Token (`?token=...`) 認證與僅支援舊版 SSE 傳輸。
-  * **為什麼失敗**：URL Token 會留存於代理伺服器日誌中造成金鑰洩漏；且 MCP 2025-11-25 規範已由 Streamable HTTP (`/mcp`) 取代舊版 SSE。
-  * **教訓**：強制採用 Header `Authorization: Bearer` 與常數時間比對，以 Streamable HTTP 為主力、Legacy SSE 為向後相容 fallback。
+* **嘗試過的方法**：`backfill-index` 初版直接將所有 `details/note` 純文字寫入 `noteSearchText`。
+  * **為什麼失敗**：`--dry-run` 實測發現資料庫有 492 筆社群反爬蟲產生的佔位筆記（含「由 Tier 1 / yt-dlp 自動解析來源」字樣），直接寫入會污染 `noteSearchText` 並把佔位卡誤判為有實質筆記。
+  * **教訓**：所有批次索引與統計流程都必須先經 `isStubResearchText()` 過濾，且任何全庫寫入操作一律先跑 `--dry-run` 確認筆數。
+* **嘗試過的方法**：抽離 `app.js` 區塊時未先盤點既有靜態測試對 `app.js` 原始碼的正規表達式斷言。
+  * **為什麼失敗**：`tests/help-center.test.mjs`、`tests/web-research.test.mjs`、`tests/timeline-and-sparks-integration.test.mjs` 會直接 `readFile('app.js')` 驗證 `history.pushState`、`closeEditor` 等關鍵呼叫。
+  * **教訓**：拆解 `app.js` 時保留薄代理外殼（特別是歷史路由與 `keyLayers` 接線），或同步更新對應整合測試；同時切記以 `node --test` 與 `npm run test:browser` 雙軌驗證（這次抽離因此即時揪出了未定義 `moveCardWithSubcollections` 的真實 Bug）。
+* **嘗試過的方法**（保留既有）：傳統單中心力導向圖譜、分步搬移刪除 `details/note`、URL Query Token 認證。
+  * **教訓**：圖譜採多焦點群島拓撲＋跨群斥力屏障；搬移／刪除一律使用 Firestore `runTransaction`；遠端認證採 `Authorization: Bearer`。
 
 ## 關鍵決策 (Key Decisions)
 
-* **[群島拓撲架構代替 PCA / UMAP 靜態降維]**：
-  * **原因**：PCA / t-SNE / UMAP 需要依賴完整的卡片向量嵌入（Embeddings）與重矩陣運算，在純靜態前端難以實時更新；採用多焦點引力（Multi-focal anchors）+ LinLog 彈簧模型，能在純前端 15ms 內達到高辨識度的群島分群效果，並保持節點拖曳互動性。
-  * **被否決的方案**：每次計算呼叫 Embedding API 產生 768 維向量再做 PCA 投影（計算量大且拖慢互動）。
-* **[0 按鈕動態抽取 + 1 鍵語意對齊分流]**：
-  * **原因**：兼顧日常 0 延遲體驗與深度語意理解，日常記錄專有名詞（如 FastAPI、CLABSI）出現兩次即自動成邊；遇到概念同義時再由使用者手動點擊「語意對齊」快取至 `localStorage`。
-  * **被否決的方案**：兩個繁複按鈕（全庫重構與單次更新），或每次強制由 AI 背景掃描。
-* **[自建專屬 Domain MCP 而非泛用型 Firestore MCP]**（保留既有）：
-  * **原因**：專屬 MCP 提供 `move_item`、`batch_classify_items` 等高階語意工具，自動處理 Editor.js JSON 封裝、`order` 排序與子集合遷移，大幅降低 Agent Token 消耗與路徑出錯率。
-  * **被否決的方案**：直接使用現成 `@firebase/mcp-server`。
+* **[以 `brain` CLI + `cli/SKILL.md` 作為雲端 Antigravity Session 主力介面，取代站內重複造 Chatbot]**：
+  * **原因**：相較常駐載入大量 Schema 的 Remote MCP，CLI 平常 0 Token 消耗、可搭配 `--json` 與 Shell 批次處理 781 張卡片、人機共用同一套工具；且與網頁前端共用 `card-hygiene.mjs` / `js/note-indexer.mjs` / `js/focus-view.mjs` 避免資料契約分裂。
+  * **被否決的方案**：在網頁內另做「Ask My Brain」對話抽屜，或僅靠 MCP 處理大量存量清理。
+* **[CLI 刪除預設走軟刪除（`trash`）＋ `auditLogs` 審計護欄]**：
+  * **原因**：將 781 張真實卡片交由自主雲端 Agent 管理時，硬刪風險過高；軟刪除搭配 `brain restore` 可一鍵還原卡片與 `details/note`。
+  * **被否決的方案**：沿用 `mcp-server/src/services/domain.js` 的直接硬刪。
+* **[維持零建置工具的原生 ESM 靜態架構，以 Lazy Load Editor.js 優化首屏]**：
+  * **原因**：確保 GitHub Pages / 靜態伺服器開箱即用，同時移除 `<head>` 10 支同步阻塞腳本。
+  * **被否決的方案**：強行導入 bundler 或 Tailwind CLI 建置管線。
 
 ## 交接備忘錄 (Handover Context)
 
-目前程式碼位於 `main` 分支，工作目錄乾淨。
-接手此專案的第一步，請先閱讀 `/home/cdc/CCdevelopment/my-ai-brain/CURRENT_STATE.md`。
-若要驗證前端功能與圖譜演算法，請在專案根目錄執行 `npm test`（目前共 119 項測試通過）；
-若要啟動本地靜態伺服器驗證介面，可執行 `npx serve .` 或以瀏覽器直接開啟 `index.html`；
-若要進行 MCP 伺服器驗證，請進入 `mcp-server/` 目錄執行 `npm test`。
+目前程式碼位於 `main` 分支（`HEAD: 04acc5f`，工作目錄乾淨，領先 `origin/main` 2 筆 commit：`3fbe103` 與 `04acc5f`）。
+本機已配置受 `.gitignore` 保護的 `.brainrc.json`（含 `uid` 與 `appId`）與 `mcp-server/service-account.json`，可直接執行 `brain` CLI 免帶環境變數。
+
+接手後建議先執行：
+```bash
+cd /home/cdc/CCdevelopment/my-ai-brain
+git status --short && git log -4 --oneline
+npm test
+node bin/brain.mjs stats
+```
+核心指南與模組位置：
+* CLI 操作規範：`cli/SKILL.md`、`bin/brain.mjs`、`cli/brain-service.mjs`
+* 前端共用衛生與索引模組：`card-hygiene.mjs`、`js/note-indexer.mjs`、`js/focus-view.mjs`、`js/editor-loader.mjs`
+* 已抽離前端控制器：`js/controllers/{focus,graph,editor}-controller.mjs`

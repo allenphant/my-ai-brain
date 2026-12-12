@@ -264,7 +264,8 @@ test('CLI files and SKILL.md contain zero emoji', async () => {
     const files = [
         new URL('../bin/brain.mjs', import.meta.url),
         new URL('../cli/brain-service.mjs', import.meta.url),
-        new URL('../cli/SKILL.md', import.meta.url)
+        new URL('../cli/SKILL.md', import.meta.url),
+        new URL('../.agents/skills/my-ai-brain-cli/SKILL.md', import.meta.url)
     ];
     const emojiRegex = /[\u{1F300}-\u{1F6FF}\u{1F900}-\u{1F9FF}\u{2600}-\u{26FF}\u{2700}-\u{27BF}]/u;
     for (const fileUrl of files) {

@@ -177,7 +177,15 @@ export async function runCli(argv = process.argv.slice(2)) {
         throw new Error('缺少使用者 UID。請設定環境變數 DEFAULT_USER_UID、使用 --uid，或建立 ~/.config/my-ai-brain/config.json。');
     }
 
-    const firestoreMod = await import('../mcp-server/src/services/firestore.js');
+    let firestoreMod;
+    try {
+        firestoreMod = await import('../mcp-server/src/services/firestore.js');
+    } catch (err) {
+        if (err?.code === 'ERR_MODULE_NOT_FOUND' || /firebase-admin/.test(String(err?.message || ''))) {
+            throw new Error('找不到 firebase-admin 依賴。若在新的雲端 Session 或全新環境執行，請先於專案根目錄執行：npm ci --prefix mcp-server');
+        }
+        throw err;
+    }
     firestoreMod.initFirestore({ appId, uid, serviceAccountKey });
     const service = createBrainCliService(firestoreMod);
 
@@ -282,7 +290,15 @@ export async function runCli(argv = process.argv.slice(2)) {
     }
 }
 
-const isDirectExecution = process.argv[1] && path.resolve(process.argv[1]) === __filename;
+const isDirectExecution = Boolean(
+    process.argv[1] && (() => {
+        try {
+            return fs.realpathSync(process.argv[1]) === fs.realpathSync(__filename);
+        } catch {
+            return path.resolve(process.argv[1]) === __filename;
+        }
+    })()
+);
 if (isDirectExecution) {
     runCli().catch(err => {
         console.error(`錯誤：${err.message}`);
