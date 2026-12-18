@@ -1,6 +1,6 @@
 # feat(cli,p0-p2): 完成 P0–P2 全站升級、app.js 三大控制器抽離、brain CLI 雲端 Skill 接軌與重複網址清零
 
-> **更新時間**：2026-12-12 14:55
+> **更新時間**：2026-12-18
 > **專案核心**：以 Vanilla JavaScript（原生 ESM 零建置）、Firebase Firestore、Tailwind CDN、Google Gemini API 與 Node 24 CLI 打造之個人知識庫 PWA，支援 Local-First / BYOD、時間軸趨勢導航、分類聚焦與批次整理、Canvas 2D 知識圖譜、Remote MCP Server 與 `brain` 命令列工具。
 
 ## 本次對話目標
@@ -24,12 +24,17 @@
   * 建立零額外依賴的 Node 24 CLI，與前端共用 `card-hygiene.mjs` / `js/note-indexer.mjs` / `js/focus-view.mjs` 同一套契約；支援 `stats`、`categories`、`list`、`get`、`search`、`stubs`、`dedup`、`add`、`edit`、`note`、`move`、`delete`（預設軟刪除至 `trash`＋`auditLogs`）、`trash`、`restore`、`backfill-index`，全部支援 `--json`。
   * 實跑 `backfill-index` 安全略過 492 張佔位筆記並補齊 36 篇真實手寫筆記的 `noteSearchText`；修正誤記連結卡片 `wmimOaaa7x1EwHWAVZF7`；建立 gitignore 的本機 `.brainrc.json` 免帶環境變數。
   * `bin/brain.mjs`、`cli/brain-service.mjs`、`cli/SKILL.md`、`tests/brain-cli.test.mjs`、`package.json`、`.gitignore`
+* **[零私鑰登入與 Firestore REST 模式（commit `a40d186`）]**：`brain login`／`whoami`／`logout` 以瀏覽器 Google 登入，`cli/auth-login.mjs`＋`cli/firestore-rest.mjs`（免 firebase-admin）；`scripts/install-cli.sh` 安裝；`--key` Admin 模式保留。目前只有 mock fetch 單測，尚無實機端對端驗收。
+* **[MCP Server 雲端化（commits `114c7ee`、`0377a43`、`f5e1af4`、`e1d517d`）]**：唯讀模式（`MCP_READ_ONLY` 預設 true）、單一使用者 OAuth（PKCE／DCR／`allowedUid`）、部署為 Firebase Cloud Function 2nd gen `brainMcp`（`maxInstances:1`、未設 `minInstances`，冷啟動未實測）。
 * **[封存上一版狀態快照]**：將前版狀態保存至 `docs/wrap-up/states/2026-09-10-1454.md`。
 
 ## 進行中與卡點 (In Progress & Blockers)
 
 * **目前進度**：全專案 **156 / 156 單元測試通過**、全檔案 0 emoji。已完成 Antigravity 標準 Skill（`.agents/skills/my-ai-brain-cli/SKILL.md`＋全域 symlink）、`bin/brain.mjs` 軟連結執行修復與 `firebase-admin` 缺失提示護欄，並完成全庫 **9 組重複網址清零**（5 張合併文字、10 張軟刪至 `trash` 可一鍵還原）。
+* **2026-12-18 使用者決策**：(1) `brain login --paste`（僅隱藏 stdin）＋網頁版「複製 CLI 登入碼」按鈕已完成，commit `393e272`（未 push），163/163 測試通過（需 `PUPPETEER_EXECUTABLE_PATH=/usr/bin/google-chrome`）；同 commit 補 IG 留言引流空殼辨識；(2) MCP 先維持唯讀，之後要升級為可寫可管理（`domain.js` 改接 `cli/brain-service.mjs`）。
+* **已知缺口**：REST 模式 `listCollections()` 由 `categories` 推導（孤兒集合會漏）、`orderBy/limit` 為記憶體排序（單分類破千張需改 `runQuery`）；refreshToken 明文存 `~/.config/my-ai-brain/config.json`（0600）；`isStubResearchText()` 未攔 IG「留言領連結」空殼文案；MCP `search_items`（`domain.js`→`graph.js loadAllCards`）確認不讀 `noteSearchText` 與 `details/note`，待 MCP 升級可寫時一併改。
 * **下一步**：
+  0. 實機驗收 `brain login`＋`whoami`＋`stats`；`--paste` 完成後驗收；MCP 冷啟動實測。
   1. 在 Antigravity 雲端 Session 填入最小權限環境變數（`FIREBASE_SERVICE_ACCOUNT_KEY`、`DEFAULT_USER_UID`、`APP_ID`）即可透過 `my-ai-brain-cli` Skill 運作。
   2. 依兩段式分流消化佔位筆記（先補齊 GitHub／公開網頁 Stub；Threads／IG 社群 Stub 採按需補強）。
   3. 視需要繼續 Step 1 第二輪拆解（將剩餘 `app.js` 中的看板／AI 研讀佇列再抽成控制器），或升級至 Cloud Run Bearer Token 中繼方案。
@@ -54,6 +59,7 @@
 * **[CLI 刪除預設走軟刪除（`trash`）＋ `auditLogs` 審計護欄]**：
   * **原因**：將 781 張真實卡片交由自主雲端 Agent 管理時，硬刪風險過高；軟刪除搭配 `brain restore` 可一鍵還原卡片與 `details/note`。
   * **被否決的方案**：沿用 `mcp-server/src/services/domain.js` 的直接硬刪。
+* **[雲端機器登入走 `brain login --paste`，不用 Firestore 當配對中繼]**（2026-12-18）：Firestore 規則要求登入，開公開配對集合會暴露 refreshToken；貼上碼只接受隱藏 stdin。
 * **[維持零建置工具的原生 ESM 靜態架構，以 Lazy Load Editor.js 優化首屏]**：
   * **原因**：確保 GitHub Pages / 靜態伺服器開箱即用，同時移除 `<head>` 10 支同步阻塞腳本。
   * **被否決的方案**：強行導入 bundler 或 Tailwind CLI 建置管線。
