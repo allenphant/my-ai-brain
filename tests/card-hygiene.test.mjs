@@ -100,6 +100,30 @@ test('isStubResearchText and getCardResearchStatus distinguish stub notes from r
     assert.equal(getCardResearchStatus({ researchSearchText: '完整的 AI 研讀摘要內容' }), 'real');
 });
 
+test('isStubResearchText detects IG comment-bait empty shells without false positives on real notes', () => {
+    const baitSamples = [
+        'Day26：「Amicro 互動動畫元件庫」 隨便留言，我把網站連結分享給你 #ai #創業',
+        '留言「想要」傳網頁連結給你 Comment “want it” and I’ll send you the website link.',
+        '2.留言“Link” 3.我就會把網址都發給你啦 #網站推薦',
+        'comment "repos" for all four links and the implementation guide',
+        'Comment "CODE" to get this Free and Opensource to secure your vibe-coded apps.',
+        'Graphic design styles. Comment “GD” we’ill share with you the full design system.',
+        '底下留言，完整教學＆Prompt 整理給你'
+    ];
+    for (const sample of baitSamples) {
+        assert.equal(isStubResearchText(sample), true, `Expected bait sample to be stub: ${sample}`);
+    }
+
+    const realSamples = [
+        'Coding Agent 反應緩慢的關鍵：不是模型笨，而是執行流程在「繳稅」。深度剖析 Agent 延遲來源。',
+        'Vibe coding 前端視覺動畫與馬賽克/半色調效果實作。',
+        '這篇文章在社群討論串有很多工程師留言討論 React Server Components 的快取策略。'
+    ];
+    for (const sample of realSamples) {
+        assert.equal(isStubResearchText(sample), false, `Expected real note not to be stub: ${sample}`);
+    }
+});
+
 test('app.js integrates P0 listener cleanup, debounced derived refresh, board pagination, stub badge, and zero emoji', async () => {
     const [appSource, hygieneSource] = await Promise.all([
         readFile(new URL('../app.js', import.meta.url), 'utf8'),

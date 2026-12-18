@@ -3500,8 +3500,70 @@
             }
         }
 
+        function updateCliLoginTokenUi() {
+            const btn = document.getElementById('copy-cli-login-token-btn');
+            const statusEl = document.getElementById('cli-login-token-status');
+            if (!btn || !statusEl) return;
+            const refreshToken = currentUser?.refreshToken || currentUser?.stsTokenManager?.refreshToken || '';
+            const canCopy = Boolean(isFirebaseConfigured && currentUser && refreshToken);
+            btn.disabled = !canCopy;
+            if (canCopy) {
+                statusEl.textContent = `已連結帳號（${currentUser.email || currentUser.uid}），可複製登入碼供雲端終端機使用。`;
+                statusEl.className = 'text-xs text-slate-600 mb-2';
+            } else {
+                statusEl.textContent = '請先登入 Google 帳號才能產生 CLI 登入碼。';
+                statusEl.className = 'text-xs text-slate-500 mb-2';
+            }
+        }
+
+        function encodeUtf8Base64Url(str) {
+            const bytes = new TextEncoder().encode(str);
+            let binary = '';
+            bytes.forEach(b => { binary += String.fromCharCode(b); });
+            return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
+        }
+
+        async function copyCliLoginToken() {
+            const statusEl = document.getElementById('cli-login-token-status');
+            const refreshToken = currentUser?.refreshToken || currentUser?.stsTokenManager?.refreshToken || '';
+            if (!isFirebaseConfigured || !currentUser || !refreshToken || !firebaseConfig) {
+                updateCliLoginTokenUi();
+                return;
+            }
+            const payload = {
+                uid: currentUser.uid,
+                email: currentUser.email || '',
+                displayName: currentUser.displayName || '',
+                refreshToken,
+                appId,
+                firebaseConfig: {
+                    apiKey: firebaseConfig.apiKey,
+                    authDomain: firebaseConfig.authDomain || `${firebaseConfig.projectId}.firebaseapp.com`,
+                    projectId: firebaseConfig.projectId,
+                    storageBucket: firebaseConfig.storageBucket || '',
+                    messagingSenderId: firebaseConfig.messagingSenderId || '',
+                    appId: firebaseConfig.appId || ''
+                }
+            };
+            const token = `my-ai-brain-cli-v1:${encodeUtf8Base64Url(JSON.stringify(payload))}`;
+            try {
+                await navigator.clipboard.writeText(token);
+                if (statusEl) {
+                    statusEl.textContent = '已複製 CLI 登入碼至剪貼簿。請在遠端終端機執行 brain login --paste 貼上，完成後建議清空剪貼簿。';
+                    statusEl.className = 'text-xs text-emerald-700 font-medium mb-2';
+                }
+                showToast('已複製 CLI 登入碼（含 refreshToken，請妥善保管）', 'fas fa-key');
+            } catch (err) {
+                if (statusEl) {
+                    statusEl.textContent = `無法寫入剪貼簿：${err?.message || '請確認瀏覽器剪貼簿權限'}`;
+                    statusEl.className = 'text-xs text-rose-600 mb-2';
+                }
+            }
+        }
+
         async function initLocalMode() {
             currentUser = null;
+            updateCliLoginTokenUi();
             const authStatus = document.getElementById('auth-status');
             const authText = document.getElementById('auth-text');
             const loginBtn = document.getElementById('login-btn');
@@ -3620,6 +3682,7 @@
             onAuthStateChanged(auth, (user) => {
                 if (user) {
                     currentUser = user;
+                    updateCliLoginTokenUi();
                     automaticResearchInboxLoaded = false;
                     automaticResearchCategoriesLoaded = false;
                     automaticResearchLoadedCollections.clear();
@@ -3667,6 +3730,7 @@
                     automaticResearchCategoriesLoaded = false;
                     automaticResearchLoadedCollections.clear();
                     currentUser = null;
+                    updateCliLoginTokenUi();
                     researchReviewItems = [];
                     updateResearchLogCount();
                     document.getElementById('auth-status').classList.replace('bg-emerald-500', 'bg-amber-500');
@@ -5546,6 +5610,7 @@
         }
 
         document.getElementById('save-firebase-btn')?.addEventListener('click', saveFirebaseSettings);
+        document.getElementById('copy-cli-login-token-btn')?.addEventListener('click', copyCliLoginToken);
         document.getElementById('firebase-config-input')?.addEventListener('input', () => {
             const statusEl = document.getElementById('firebase-save-status');
             if (statusEl && statusEl.textContent) {

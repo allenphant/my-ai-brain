@@ -101,13 +101,22 @@
    *(若使用 Windows 或偏好 npm 全域連結，可改跑 `npm link`)*
    安裝腳本會自動將 `brain` 連結到 `~/.local/bin/brain`，並將 Antigravity Skill 註冊至 `~/.gemini/config/skills/my-ai-brain-cli`。
 
-2. **執行一次瀏覽器 Google 登入**：
-   ```bash
-   brain login
-   ```
-   * 系統會在本機開啟一次性 `http://localhost:<port>` 頁面，點擊 **「使用 Google 帳號登入」**（使用與網頁版相同的 Google 帳號）。
-   * 登入後會自動取得你的 `uid` 與 Firebase `refreshToken`，安全存至 `~/.config/my-ai-brain/config.json`（權限 `0600`），並直接驗證分類讀取。
-   * 若使用自建 Firebase 專案（BYOD），可改帶 `--firebase-config <path>` 指定你的 Web `firebaseConfig` JSON。
+2. **執行一次瀏覽器 Google 登入（本機或雲端皆適用）**：
+   * **本機電腦**：
+     ```bash
+     brain login
+     ```
+     系統會在本機開啟一次性 `http://localhost:<port>` 頁面，點擊 **「使用 Google 帳號登入」**（使用與網頁版相同的 Google 帳號）。
+   * **雲端機器／SSH／無瀏覽器環境**：
+     1. 在自己電腦的瀏覽器打開 My AI Brain 網頁版（確認已登入 Google）。
+     2. 點擊右上角 **「系統設定」** -> 點擊 **「複製 CLI 登入碼」**（注意：此碼含 `refreshToken`，請勿外流，使用後建議清空剪貼簿）。
+     3. 在雲端終端機執行：
+        ```bash
+        brain login --paste
+        ```
+        於隱藏輸入提示中貼上登入碼按 Enter（為保護憑證，**禁止透過命令列位置參數或環境變數傳入**）。
+   * 兩種方式都會將 `uid` 與 Firebase `refreshToken` 安全存至 `~/.config/my-ai-brain/config.json`（權限 `0600`），並直接驗證分類讀取。
+   * 若使用自建 Firebase 專案（BYOD），本機登入可改帶 `--firebase-config <path>` 指定你的 Web `firebaseConfig` JSON；`--paste` 模式則會自動帶入網頁版目前的 Firebase 設定。
    * 存取全程透過 Firestore REST API 並嚴格遵守你的 Firestore Security Rules（僅限個人 `uid` 範圍）。
 
 3. **驗證與常用指令**：

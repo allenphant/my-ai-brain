@@ -13,6 +13,169 @@ import { spawn } from 'node:child_process';
 
 export const USER_CONFIG_DIR = path.join(os.homedir(), '.config', 'my-ai-brain');
 export const USER_CONFIG_PATH = path.join(USER_CONFIG_DIR, 'config.json');
+export const CLI_LOGIN_TOKEN_PREFIX = 'my-ai-brain-cli-v1:';
+export const DEFAULT_WEB_APP_URL = 'https://allenphant.github.io/my-ai-brain/';
+
+export function encodeCliLoginToken(payload) {
+    const json = JSON.stringify(payload);
+    return `${CLI_LOGIN_TOKEN_PREFIX}${Buffer.from(json, 'utf8').toString('base64url')}`;
+}
+
+export function parseCliLoginToken(rawInput) {
+    const cleaned = String(rawInput || '')
+        .replace(/\x1b\[200~/g, '')
+        .replace(/\x1b\[201~/g, '')
+        .trim();
+    if (!cleaned) {
+        throw new Error('登入碼不可為空。請從網頁版「系統設定」複製 CLI 登入碼後再貼上。');
+    }
+
+    let jsonText = cleaned;
+    if (cleaned.startsWith(CLI_LOGIN_TOKEN_PREFIX)) {
+        const b64 = cleaned.slice(CLI_LOGIN_TOKEN_PREFIX.length).trim();
+        jsonText = Buffer.from(b64, 'base64url').toString('utf8');
+    } else if (!cleaned.startsWith('{')) {
+        try {
+            jsonText = Buffer.from(cleaned, 'base64url').toString('utf8');
+        } catch {
+            throw new Error('登入碼格式無效。請從網頁版「系統設定」重新複製 CLI 登入碼。');
+        }
+    }
+
+    let parsed;
+    try {
+        parsed = JSON.parse(jsonText);
+    } catch {
+        throw new Error('無法解析登入碼內容。請確認已完整複製網頁版產生的 CLI 登入碼。');
+    }
+
+    if (!parsed || typeof parsed !== 'object') {
+        throw new Error('登入碼內容格式不正確。');
+    }
+    const uid = String(parsed.uid || '').trim();
+    const refreshToken = String(parsed.refreshToken || '').trim();
+    const fb = parsed.firebaseConfig || {};
+    const apiKey = String(fb.apiKey || '').trim();
+    const projectId = String(fb.projectId || '').trim();
+
+    if (!uid || !refreshToken || !apiKey || !projectId) {
+        throw new Error('登入碼缺少必要欄位（uid、refreshToken、firebaseConfig.apiKey 或 projectId）。');
+    }
+
+    return {
+        uid,
+        email: String(parsed.email || '').trim(),
+        displayName: String(parsed.displayName || '').trim(),
+        refreshToken,
+        appId: String(parsed.appId || 'my-personal-ai-brain').trim() || 'my-personal-ai-brain',
+        firebaseConfig: {
+            apiKey,
+            authDomain: String(fb.authDomain || `${projectId}.firebaseapp.com`).trim(),
+            projectId,
+            storageBucket: String(fb.storageBucket || '').trim(),
+            messagingSenderId: String(fb.messagingSenderId || '').trim(),
+            appId: String(fb.appId || '').trim()
+        }
+    };
+}
+
+export async function readHiddenStdin({
+    input = process.stdin,
+    output = process.stderr,
+    promptText = '請貼上 CLI 登入碼（輸入不顯示）後按 Enter：'
+} = {}) {
+    if (!input.isTTY) {
+        const chunks = [];
+        for await (const chunk of input) {
+            chunks.push(typeof chunk === 'string' ? Buffer.from(chunk, 'utf8') : chunk);
+        }
+        return Buffer.concat(chunks).toString('utf8').trim();
+    }
+
+    return new Promise((resolve, reject) => {
+        output.write(promptText);
+        let buffer = '';
+        const wasRaw = Boolean(input.isRaw);
+        if (typeof input.setRawMode === 'function') {
+            input.setRawMode(true);
+        }
+        input.resume();
+        input.setEncoding('utf8');
+
+        const cleanup = () => {
+            input.removeListener('data', onData);
+            if (typeof input.setRawMode === 'function') {
+                input.setRawMode(wasRaw);
+            }
+            input.pause();
+        };
+
+        const onData = (chunk) => {
+            const cleaned = chunk.replace(/\x1b\[200~/g, '').replace(/\x1b\[201~/g, '');
+            for (const ch of cleaned) {
+                if (ch === '\u0003') {
+                    cleanup();
+                    output.write('\n');
+                    reject(new Error('已取消登入。'));
+                    return;
+                }
+                if (ch === '\r' || ch === '\n') {
+                    cleanup();
+                    output.write('\n');
+                    resolve(buffer.trim());
+                    return;
+                }
+                if (ch === '\u007f' || ch === '\b') {
+                    buffer = buffer.slice(0, -1);
+                } else {
+                    buffer += ch;
+                }
+            }
+        };
+
+        input.on('data', onData);
+    });
+}
+
+export async function runPasteLogin({
+    appIdOverride = '',
+    configPath = USER_CONFIG_PATH,
+    input = process.stdin,
+    output = process.stderr
+} = {}) {
+    if (input.isTTY) {
+        output.write(`請在瀏覽器開啟你的 My AI Brain 網頁版（${DEFAULT_WEB_APP_URL}）：\n`);
+        output.write('  1. 確認已使用 Google 帳號登入\n');
+        output.write('  2. 開啟右上角「系統設定」-> 點擊「複製 CLI 登入碼」\n');
+        output.write('  3. 回到此處貼上並按 Enter（為保護憑證，畫面不會顯示字元）\n\n');
+    }
+
+    const rawToken = await readHiddenStdin({ input, output });
+    const parsed = parseCliLoginToken(rawToken);
+    const existing = readUserConfig(configPath);
+    const nextConfig = {
+        ...existing,
+        authMode: 'user',
+        appId: appIdOverride || parsed.appId || existing.appId || 'my-personal-ai-brain',
+        uid: parsed.uid,
+        email: parsed.email,
+        displayName: parsed.displayName,
+        refreshToken: parsed.refreshToken,
+        firebaseConfig: parsed.firebaseConfig,
+        loggedInAt: new Date().toISOString()
+    };
+    writeUserConfig(nextConfig, configPath);
+
+    return {
+        success: true,
+        authMode: 'user',
+        uid: nextConfig.uid,
+        email: nextConfig.email,
+        projectId: nextConfig.firebaseConfig.projectId,
+        appId: nextConfig.appId,
+        configPath
+    };
+}
 
 export function readUserConfig(configPath = USER_CONFIG_PATH) {
     if (!fs.existsSync(configPath)) return {};

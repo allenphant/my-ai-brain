@@ -30,6 +30,13 @@ const STUB_NOTE_MARKERS = [
     '社群網頁正文受防護'
 ];
 
+// IG / Threads 常見「留言領連結」引流空殼文案（無實際網站網址或完整技術內容）
+const COMMENT_BAIT_PATTERNS = [
+    /(?:隨便|底下|下面|評論區)?留言[^\n。！？]{0,30}(?:連結|網址|教學|發給你|傳給你|分享給你|私訊|領取|link)/i,
+    /留言\s*[「『"“'][^」』"”'\n]{1,24}[」』"”']/i,
+    /\b(?:comment|conmen)\s+["“「']?[\w\s-]{1,24}["”」']?\s+(?:for\s+(?:all\s+)?(?:\w+\s+){0,3}links?|to\s+get\s+(?:access|this|the)|and\s+i(?:'|’)?ll\s+send|we(?:'|’)?(?:ll|ill)\s+share)/i
+];
+
 const URL_REGEX = /https?:\/\/[^\s<>()]+/gi;
 
 /**
@@ -186,9 +193,13 @@ export function findDuplicateUrlCard({
  * 判斷 researchSearchText 是否屬於社群反爬蟲阻擋後產生的空殼佔位筆記（Stub Note）
  */
 export function isStubResearchText(researchSearchText) {
-    const normalized = String(researchSearchText || '').trim().toLowerCase();
-    if (!normalized) return false;
-    return STUB_NOTE_MARKERS.some(marker => normalized.includes(marker));
+    const raw = String(researchSearchText || '').trim();
+    if (!raw) return false;
+    const normalized = raw.toLowerCase();
+    if (STUB_NOTE_MARKERS.some(marker => normalized.includes(marker))) {
+        return true;
+    }
+    return COMMENT_BAIT_PATTERNS.some(pattern => pattern.test(raw));
 }
 
 /**

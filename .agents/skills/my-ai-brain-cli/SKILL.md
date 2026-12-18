@@ -12,9 +12,10 @@ description: 使用 brain CLI 管理與查詢 My AI Brain 個人知識庫（跨�
 1. **檢查是否已安裝與登入**
    - 先執行 `brain whoami --json`（若 `brain` 不在 `PATH`，可在專案目錄跑 `bash scripts/install-cli.sh`，或使用 `node bin/brain.mjs whoami --json`）。
    - 若回傳 `authMode: "not-logged-in"`：
-     - **一般電腦（本機／新電腦）**：引導使用者執行 `brain login`（或由 Agent 執行 `brain login --no-browser` 並將終端機印出的 `http://localhost:<port>/` 網址提供給使用者開啟瀏覽器完成 Google 登入）。
+     - **一般本機電腦**：引導使用者執行 `brain login`（或 `brain login --no-browser` 並將終端機印出的 `http://localhost:<port>/` 網址交給使用者以瀏覽器完成 Google 登入）。
+     - **雲端機器／SSH／無瀏覽器環境**：引導使用者開啟網頁版 My AI Brain -> 右上角「系統設定」-> 點擊「複製 CLI 登入碼」，接著在終端機執行 `brain login --paste` 並於**隱藏 stdin 提示中貼上**（嚴禁透過位置參數、旗標值或環境變數傳入登入碼）。
      - 登入成功後會將 `refreshToken` 與 `uid` 安全保存於 `~/.config/my-ai-brain/config.json`（權限 `0600`），**零額外依賴、不需 Service Account 私鑰**，且完全受使用者 Firestore Security Rules 保護。
-     - **無頭雲端容器（無法開瀏覽器）**：可注入環境變數 `DEFAULT_USER_UID` 與 `FIREBASE_SERVICE_ACCOUNT_KEY`，並於專案根目錄執行 `npm ci --prefix mcp-server`。
+     - **無頭自動化 CI（無法人工貼碼）**：可注入環境變數 `DEFAULT_USER_UID` 與 `FIREBASE_SERVICE_ACCOUNT_KEY`，並於專案根目錄執行 `npm ci --prefix mcp-server`。
 
 2. **指令呼叫規範**
    - **Agent 呼叫時一律加上 `--json`**，以取得結構化 JSON 輸出。

@@ -14,7 +14,7 @@ import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { createBrainCliService } from '../cli/brain-service.mjs';
 import { createFirestoreRestAdapter } from '../cli/firestore-rest.mjs';
-import { runBrowserLogin, runLogout, readUserConfig, USER_CONFIG_PATH } from '../cli/auth-login.mjs';
+import { runBrowserLogin, runPasteLogin, runLogout, readUserConfig, USER_CONFIG_PATH } from '../cli/auth-login.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -55,7 +55,8 @@ My AI Brain CLI (brain)
 
 帳戶與登入（零私鑰，透過瀏覽器 Google 登入連結個人 Firebase）:
   brain login [--firebase-config <path>] [--no-browser]
-                                               開啟瀏覽器登入 Google 帳號並綁定個人知識庫
+                                               本機開啟瀏覽器登入 Google 帳號並綁定個人知識庫
+  brain login --paste                          雲端／SSH 環境適用：從網頁版「系統設定」複製登入碼並以隱藏 stdin 貼上
   brain whoami                                 顯示目前登入狀態與連線模式
   brain logout                                 清除本機登入憑證
 
@@ -236,7 +237,8 @@ export async function runCli(argv = process.argv.slice(2)) {
             'app-id': { type: 'string' },
             key: { type: 'string' },
             'firebase-config': { type: 'string' },
-            'no-browser': { type: 'boolean', default: false }
+            'no-browser': { type: 'boolean', default: false },
+            paste: { type: 'boolean', default: false }
         }
     });
 
@@ -251,12 +253,20 @@ export async function runCli(argv = process.argv.slice(2)) {
     const cfg = loadCliConfig();
 
     if (command === 'login') {
-        const loginRes = await runBrowserLogin({
-            repoRoot: REPO_ROOT,
-            appId: opts['app-id'] || cfg.appId,
-            firebaseConfigPath: opts['firebase-config'] || '',
-            openInBrowser: !opts['no-browser']
-        });
+        const hasInlinePasteValue = argv.some(arg => typeof arg === 'string' && (arg.startsWith('--paste=') || arg.startsWith('--token=')));
+        if (rest.length > 0 || hasInlinePasteValue || typeof opts.paste === 'string') {
+            throw new Error('基於安全考量，禁止透過命令列位置參數或旗標值傳入登入碼（會留在 Shell 歷史紀錄）。請直接執行 brain login --paste，並於隱藏輸入提示中貼上。');
+        }
+        const loginRes = opts.paste
+            ? await runPasteLogin({
+                appIdOverride: opts['app-id'] || ''
+            })
+            : await runBrowserLogin({
+                repoRoot: REPO_ROOT,
+                appId: opts['app-id'] || cfg.appId,
+                firebaseConfigPath: opts['firebase-config'] || '',
+                openInBrowser: !opts['no-browser']
+            });
         try {
             const verifyAdapter = createFirestoreRestAdapter({
                 projectId: loginRes.projectId,

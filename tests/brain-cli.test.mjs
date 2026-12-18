@@ -273,3 +273,69 @@ test('CLI files and SKILL.md contain zero emoji', async () => {
         assert.equal(emojiRegex.test(src), false, `${fileUrl.pathname} must not contain emoji`);
     }
 });
+
+test('brain login --paste parses token via stdin, writes 0600 config, and rejects positional/inline args', async () => {
+    const fs = await import('node:fs');
+    const os = await import('node:os');
+    const path = await import('node:path');
+    const { Readable } = await import('node:stream');
+    const { runCli } = await import('../bin/brain.mjs');
+    const { encodeCliLoginToken, parseCliLoginToken, runPasteLogin } = await import('../cli/auth-login.mjs');
+
+    const samplePayload = {
+        uid: 'u-paste-test',
+        email: 'tester@example.com',
+        displayName: '測試者',
+        refreshToken: 'fake-refresh-token-xyz',
+        appId: 'my-personal-ai-brain',
+        firebaseConfig: {
+            apiKey: 'AIzaTestKey',
+            authDomain: 'demo.firebaseapp.com',
+            projectId: 'demo-project'
+        }
+    };
+    const token = encodeCliLoginToken(samplePayload);
+    const parsed = parseCliLoginToken(`\x1b[200~${token}\x1b[201~\n`);
+    assert.equal(parsed.uid, 'u-paste-test');
+    assert.equal(parsed.refreshToken, 'fake-refresh-token-xyz');
+    assert.equal(parsed.firebaseConfig.projectId, 'demo-project');
+
+    assert.throws(() => parseCliLoginToken(''), /不可為空/);
+    assert.throws(() => parseCliLoginToken('my-ai-brain-cli-v1:e30'), /缺少必要欄位/);
+
+    // 拒絕透過命令列位置參數或旗標值傳入登入碼
+    await assert.rejects(() => runCli(['login', '--paste', token]), /禁止透過命令列位置參數/);
+    await assert.rejects(() => runCli(['login', `--paste=${token}`]), /禁止透過命令列位置參數/);
+    await assert.rejects(() => runCli(['login', token]), /禁止透過命令列位置參數/);
+
+    // 透過 stdin 寫入暫存 config.json 並驗證權限 0600
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'brain-paste-test-'));
+    const tmpCfg = path.join(tmpDir, 'config.json');
+    try {
+        const fakeStdin = Readable.from([`${token}\n`]);
+        fakeStdin.isTTY = false;
+        const res = await runPasteLogin({ configPath: tmpCfg, input: fakeStdin });
+        assert.equal(res.success, true);
+        assert.equal(res.uid, 'u-paste-test');
+        const saved = JSON.parse(fs.readFileSync(tmpCfg, 'utf8'));
+        assert.equal(saved.refreshToken, 'fake-refresh-token-xyz');
+        if (process.platform !== 'win32') {
+            const mode = fs.statSync(tmpCfg).mode & 0o777;
+            assert.equal(mode, 0o600);
+        }
+    } finally {
+        fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+});
+
+test('Web settings panel exposes CLI login token copy button disabled by default with refreshToken warning', async () => {
+    const [htmlSrc, appSrc] = await Promise.all([
+        readFile(new URL('../index.html', import.meta.url), 'utf8'),
+        readFile(new URL('../app.js', import.meta.url), 'utf8')
+    ]);
+    assert.match(htmlSrc, /id="copy-cli-login-token-btn"[^>]*disabled/);
+    assert.match(htmlSrc, /refreshToken/);
+    assert.match(htmlSrc, /brain login --paste/);
+    assert.match(appSrc, /function updateCliLoginTokenUi\(\)/);
+    assert.match(appSrc, /async function copyCliLoginToken\(\)/);
+});
